@@ -19,18 +19,63 @@ public readonly record struct ZoneKey
         new ZoneKey[] { new(0, 0), new(0, 1), new(0, 2), new(1, 0), new(1, 1), new(1, 2) });
 }
 
-public sealed record ZoneStyle(string Color, byte Brightness, byte Mode, byte Speed = 50, byte Direction = 0)
+public static class LightPalette
+{
+    public const byte FullColor = 7;
+    public const byte Custom = 8;
+
+    // The N515C color selector (B13) puts magenta before green on the wire.
+    public static IReadOnlyList<(byte Index, string Name, string Hex)> Presets { get; } =
+        Array.AsReadOnly<(byte, string, string)>([
+            (0, "红色", "#FF0000"), (1, "黄色", "#FFFF00"), (3, "绿色", "#00FF00"),
+            (4, "青色", "#00FFFF"), (5, "蓝色", "#0000FF"), (2, "紫色", "#FF00FF"),
+            (6, "白色", "#FFFFFF")
+        ]);
+}
+
+public sealed record ZoneStyle(string Color, byte Brightness, byte Mode, byte Speed = 50, byte Direction = 0,
+    byte ColorIndex = 0)
 {
     public static IReadOnlyList<string> Effects { get; } = Array.AsReadOnly(new[]
     {
         "常亮", "呼吸", "流动", "频闪", "RB", "Shine", "随机", "循环", "彩虹", "跑马灯", "滴落", "Dance", "滑动"
     });
 
+    [JsonIgnore] public bool IsFullColor => ColorIndex == LightPalette.FullColor;
+    [JsonIgnore] public byte SelectedColor
+    {
+        get
+        {
+            if (ColorIndex is LightPalette.FullColor or LightPalette.Custom) return ColorIndex;
+            // Older profiles and hardware snapshots can carry B13 = 0 for any RGB value.
+            foreach (var preset in LightPalette.Presets)
+                if (string.Equals(preset.Hex, Color, StringComparison.OrdinalIgnoreCase)) return preset.Index;
+            return LightPalette.Custom;
+        }
+    }
+
+    public ZoneStyle SelectColor(byte index, string? custom = null)
+    {
+        var rgb = index switch
+        {
+            LightPalette.FullColor => "#000000",
+            LightPalette.Custom => custom?.ToUpperInvariant() ?? throw new ArgumentNullException(nameof(custom)),
+            < LightPalette.FullColor => LightPalette.Presets.Single(preset => preset.Index == index).Hex,
+            _ => throw new ArgumentOutOfRangeException(nameof(index))
+        };
+        return this with
+        {
+            Color = rgb, ColorIndex = index,
+            Brightness = Brightness == 0 ? (byte)100 : Brightness,
+            Mode = Mode is 6 or 7 or 8 && index != LightPalette.FullColor ? (byte)0 : Mode
+        };
+    }
+
     public void Validate()
     {
         if (Color is not { Length: 7 } || Color[0] != '#' || !Color[1..].All(Uri.IsHexDigit))
             throw new FormatException("颜色格式为 #RRGGBB。");
-        if (Brightness > 100 || Mode >= Effects.Count || Speed > 100 || Direction > 4)
+        if (Brightness > 100 || Mode >= Effects.Count || Speed > 100 || Direction > 4 || ColorIndex > LightPalette.Custom)
             throw new ArgumentOutOfRangeException(nameof(Brightness), "灯光参数超出范围。");
     }
 }
@@ -63,7 +108,7 @@ public sealed record ZoneRecord
         get
         {
             var bytes = Convert.FromHexString(Raw);
-            return new($"#{Convert.ToHexString(bytes.AsSpan(7, 3))}", bytes[11], bytes[6], bytes[10], bytes[12]);
+            return new($"#{Convert.ToHexString(bytes.AsSpan(7, 3))}", bytes[11], bytes[6], bytes[10], bytes[12], bytes[13]);
         }
     }
 
@@ -77,6 +122,7 @@ public sealed record ZoneRecord
         bytes[10] = Math.Max((byte)1, style.Speed); // Firmware stores speed 0 as 1.
         bytes[11] = style.Brightness;
         bytes[12] = style.Direction;
+        bytes[13] = style.Brightness == 0 ? (byte)0 : style.ColorIndex;
         return new(Key, Convert.ToHexString(bytes));
     }
 

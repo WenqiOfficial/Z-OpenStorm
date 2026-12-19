@@ -39,6 +39,28 @@ public sealed class DeviceTests
         CollectionAssert.AreEqual(Convert.FromHexString("01000000010000FFE4BD3250000000000000000000000000000000000000"), frame);
     }
     [TestMethod]
+    public void ColorSelectionKeepsCustomAndFullColorDistinctAcrossReadback()
+    {
+        var session = Session();
+        var before = session.ReadRecords();
+        var dim = device.ReadZone(Ring).Style;
+        Assert.AreEqual((byte)3, dim.SelectedColor);
+        Assert.AreEqual((byte)0, dim.ColorIndex);
+        var custom = dim.SelectColor(LightPalette.Custom, "#00ff00");
+        Assert.AreEqual((byte)100, custom.Brightness);
+        Assert.AreEqual((byte)8, custom.SelectedColor);
+        Assert.AreEqual((byte)3, device.ReadZone(Ring).WithStyle(custom.SelectColor(3)).Frame()[13]);
+        var full = (Warm with { Mode = 1 }).SelectColor(LightPalette.FullColor);
+        var frame = device.ReadZone(Logo).WithStyle(full).Frame();
+        CollectionAssert.AreEqual(new byte[] { 1, 0, 0, 0, 50, 80, 0, 7 }, frame[6..14]);
+        session.Apply(new Dictionary<ZoneKey, ZoneStyle> { [Logo] = full, [Ring] = custom });
+        Assert.AreEqual(full, device.ReadZone(Logo).Style);
+        Assert.AreEqual(custom, device.ReadZone(Ring).Style);
+        session.Store.SavePreset("全彩", full);
+        Assert.AreEqual(full, session.Store.Presets().Single().Style);
+        CollectionAssert.AreEqual(before, session.Undo());
+    }
+    [TestMethod]
     public void ReadbackIgnoresLiveOutputAndReadOnlyTrailer()
     {
         var original = device.ReadZone(Logo);
