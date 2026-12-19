@@ -148,8 +148,39 @@ public sealed partial class MainWindow
         var name = active == null ? "" : active.Matches(records, currentTuning, currentCooling)
             ? active.Name : $"{active.Name} · 已修改";
         var text = name.Length == 0 ? mode : $"{name}  ·  {mode}";
-        HomeProfile.Text = profileFault || paused || active != null || profiles.Automatic ? text : "";
+        HomeProfile.Text = profileFault || paused || active != null || profiles.Automatic ? text : "设备方案";
+        ToolTipService.SetToolTip(QuickProfiles, HomeProfile.Text);
         ProfileState.Text = text;
+    }
+
+    private void BuildProfileMenu(object sender, object args)
+    {
+        ProfileMenu.Items.Clear();
+        var device = session;
+        foreach (var profile in profiles.Profiles)
+        {
+            var item = new MenuFlyoutItem { Text = profile.Name };
+            if (activeProfile == profile.Id && profile.Matches(records, currentTuning, currentCooling))
+                item.Icon = new SymbolIcon(Symbol.Accept);
+            item.Click += async (_, _) =>
+            {
+                if (busy || device != session || !profiles.Profiles.Contains(profile)) return;
+                await Work(() => ActivateProfile(profile));
+                if (!closed && activeProfile == profile.Id)
+                    ProfileList.SelectedItem = ProfileList.Items.OfType<ProfileRow>().FirstOrDefault(row => row.Id == profile.Id);
+            };
+            ProfileMenu.Items.Add(item);
+        }
+        if (profiles.Profiles.Length > 0) ProfileMenu.Items.Add(new MenuFlyoutSeparator());
+        void Command(string text, Symbol icon, RoutedEventHandler handler)
+        {
+            var option = new MenuFlyoutItem { Text = text, Icon = new SymbolIcon(icon) };
+            option.Click += handler;
+            ProfileMenu.Items.Add(option);
+        }
+        if (profiles.ManualId.HasValue || profileFault) Command("恢复自动切换", Symbol.Sync, ResumeAutomatic);
+        Command("保存已应用的设置…", Symbol.Save, SaveProfile);
+        Command("管理方案与规则", Symbol.Setting, OpenProfiles);
     }
 
     private async Task<string?> AskName(string title, string initial = "", params CheckBox[] options)
@@ -202,9 +233,14 @@ public sealed partial class MainWindow
         Status.Text = "设备方案已保存";
     });
 
-    private async void ApplyProfile(object sender, RoutedEventArgs args) => await Work(async () =>
+    private async void ApplyProfile(object sender, RoutedEventArgs args)
     {
-        if (SelectedProfile is not { } selected || session == null) return;
+        if (SelectedProfile is { } selected) await Work(() => ActivateProfile(selected));
+    }
+
+    private async Task ActivateProfile(LightingProfile selected)
+    {
+        if (session == null) return;
         if (selected.HasControls && !await Confirm($"应用「{selected.Name}」？",
             string.Join('\n', ControlDetails(selected)), "应用")) return;
         if (selected.HasLighting && HasLightingDraft)
@@ -224,7 +260,7 @@ public sealed partial class MainWindow
         // Pin the intent before touching hardware so a failed manual switch cannot fall through to a competing rule.
         PersistProfiles(profiles with { ManualId = selected.Id });
         await ApplyProfileRecords(selected, $"已应用 · {selected.Name}");
-    });
+    }
 
     private async Task ApplyProfileRecords(LightingProfile selected, string message)
     {

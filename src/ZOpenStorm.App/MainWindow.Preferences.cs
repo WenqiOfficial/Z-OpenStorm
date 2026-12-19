@@ -12,7 +12,7 @@ namespace ZOpenStorm.App;
 public sealed partial class MainWindow
 {
     private sealed record Preferences(int Version, string[] Modules, int Theme, int Interval, int History,
-        bool StartMinimized, bool CloseToTray, string? AudioEndpoint, bool ReduceMotion = false);
+        bool StartMinimized, bool CloseToTray, string? AudioEndpoint, bool ReduceMotion = false, bool HideModel = false);
 
     private Preferences preferences = new(1, DefaultModules, 2, 0, 0, false, false, null);
     private string PreferencesPath => Path.Combine(settingsRoot, "interface.json");

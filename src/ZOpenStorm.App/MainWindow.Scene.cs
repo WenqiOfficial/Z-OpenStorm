@@ -1,5 +1,6 @@
 using System.Numerics;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
@@ -41,15 +42,16 @@ public sealed partial class MainWindow
         int request = ++modelRequest;
         stage?.Dispose();
         ModelPanel.Visibility = Visibility.Collapsed;
-        StageText.Visibility = Visibility.Visible;
         RestoreModelButton.IsEnabled = false;
         StageTitle.Text = session?.Identity.Name.Replace("NVIDIA GeForce ", "").Replace(" · 演示", "") ?? "Z-OpenStorm";
         StageSeries.Text = session?.Identity.IsBaselineBoard == true ? "ZOTAC   /   至尊 PLUS OC" : "Z-OPENSTORM";
+        ArrangeScene();
         if (session == null) return;
         string key = CardModel.BoardKey(session.Identity);
         var custom = Path.Combine(ModelFolder, key + ".glb");
         var hasCustom = File.Exists(custom);
         RestoreModelButton.IsEnabled = hasCustom;
+        if (preferences.HideModel) return;
         var standard = Path.Combine(AppContext.BaseDirectory, "Assets", "Models", "openstorm.glb");
         try
         {
@@ -67,7 +69,7 @@ public sealed partial class MainWindow
             }
             if (request != modelRequest || closed || !AppWindow.IsVisible || background) return;
             ModelPanel.Visibility = Visibility.Visible;
-            StageText.Visibility = ShowWhen(Stage.ActualWidth >= 780);
+            ArrangeScene();
             stage ??= new(ModelPanel, StageError);
             stage.Attach(model);
             stage.Sample(sample);
@@ -80,18 +82,63 @@ public sealed partial class MainWindow
     private void StageError(string message)
     {
         ModelPanel.Visibility = Visibility.Collapsed;
-        StageText.Visibility = Visibility.Visible;
+        ArrangeScene();
         Warning($"无法显示显卡模型 · {message}");
+    }
+
+    private async void ToggleScene(object sender, RoutedEventArgs args) => await Work(async () =>
+    {
+        SavePreferences(preferences with { HideModel = !preferences.HideModel });
+        await LoadScene();
+        PageScroll.ChangeView(null, 0, null, true);
+    });
+
+    private void LayoutScene(object sender, SizeChangedEventArgs args) => ArrangeScene();
+
+    private void ArrangeScene()
+    {
+        var page = Navigation.SelectedItem as NavigationViewItem;
+        bool home = page == HomeNav, performance = page == PerformanceNav;
+        bool visible = session != null && !preferences.HideModel;
+        bool wide = SceneLayout.ActualWidth >= 780;
+        bool beside = wide && visible && ModelPanel.Visibility == Visibility.Visible;
+        string action = preferences.HideModel ? "展开 3D 显卡" : "收起 3D 显卡";
+        SceneToggleIcon.Glyph = preferences.HideModel ? "\uE70D" : "\uE70E";
+        AutomationProperties.SetName(SceneToggle, action);
+        ToolTipService.SetToolTip(SceneToggle, action);
+        SceneLayout.Visibility = ShowWhen(visible || performance);
+        Stage.Visibility = ShowWhen(visible && (!performance || ModelPanel.Visibility == Visibility.Visible));
+        Stage.Height = home || page == LightingNav ? 214 : performance ? 164 : 136;
+        StageText.Visibility = ShowWhen(!performance && (wide || ModelPanel.Visibility != Visibility.Visible));
+        StageActions.Visibility = ShowWhen(home);
+        PerformanceGraph.Visibility = ShowWhen(performance);
+        Grid.SetColumnSpan(PerformanceGraph, beside ? 1 : 2);
+        Grid.SetRow(PerformanceGraph, !beside && Stage.Visibility == Visibility.Visible ? 1 : 0);
+        PerformanceGraph.Opacity = beside ? .96 : 1;
+        UpdateSceneContext();
+        UpdateStageVisibility();
+    }
+
+    private void UpdateSceneContext()
+    {
+        if (session == null || StageText.Visibility != Visibility.Visible) return;
+        var page = Navigation.SelectedItem as NavigationViewItem;
+        StageContext.Text = page == LightingNav ? HomeZone.Text :
+            page == ProfilesNav ? SelectedProfile?.Name ?? "设备方案" :
+            page == HomeNav ? $"{Memory(sample.Performance?.MemoryTotalBytes)}    /    驱动 {session.Identity.Driver}" :
+            session.Identity.Pci;
     }
 
     private void UpdateStageVisibility()
     {
-        stage?.Suspend(background || PageScroll.VerticalOffset > Stage.ActualHeight + 110);
+        stage?.Suspend(background || preferences.HideModel || PageScroll.VerticalOffset > Stage.ActualHeight + 12);
     }
 
     private void UpdateScene()
     {
-        if (stage == null || closed) return;
+        if (closed) return;
+        UpdateSceneContext();
+        if (stage == null || preferences.HideModel) return;
         var page = Navigation.SelectedItem as NavigationViewItem;
         var layout = session?.Identity is { HasLighting: true } id ? BoardCatalog.Resolve(id)?.Lights : null;
         var lightView = zone == layout?.Rear ? View.Rear : zone == layout?.Fans ? View.Rings : View.Side;
@@ -131,7 +178,6 @@ public sealed partial class MainWindow
     private void StageSizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (StageText == null) return;
-        StageText.Visibility = ShowWhen(args.NewSize.Width >= 780 || ModelPanel.Visibility == Visibility.Collapsed);
         stage?.Invalidate();
     }
 

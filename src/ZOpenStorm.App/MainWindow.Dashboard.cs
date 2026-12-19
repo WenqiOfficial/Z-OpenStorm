@@ -154,9 +154,14 @@ public sealed partial class MainWindow
         ArrangeHome(force: true);
     });
 
-    private void OpenPerformance(object sender, RoutedEventArgs args) => Navigation.SelectedItem = PerformanceNav;
+    private void OpenPerformance(object sender, RoutedEventArgs args)
+    {
+        selectedMetric = 0;
+        Navigation.SelectedItem = PerformanceNav;
+    }
     private void OpenFans(object sender, RoutedEventArgs args)
     {
+        selectedMetric = 1;
         Navigation.SelectedItem = PerformanceNav;
         DispatcherQueue.TryEnqueue(() => FanHeading.StartBringIntoView());
     }
@@ -169,21 +174,80 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(() => DeviceSettings.StartBringIntoView());
     }
 
+    private sealed record Instrument(string Label, string Unit, Func<Telemetry, double?> Read,
+        Button Button, TextBlock Value, Canvas Graph);
+
+    private Instrument[] instruments = [];
+    private int selectedMetric;
+
+    private void CreateInstruments()
+    {
+        Instrument Add(string label, string unit, Func<Telemetry, double?> read, string id)
+        {
+            var caption = new TextBlock { Text = label, Style = (Style)Application.Current.Resources["InstrumentLabel"] };
+            var value = new TextBlock { Text = "—", Style = (Style)Application.Current.Resources["InstrumentReading"] };
+            AutomationProperties.SetAutomationId(value, id);
+            var graph = new Canvas { Height = 14, Width = 88, IsHitTestVisible = false };
+            var button = new Button
+            {
+                Style = (Style)Application.Current.Resources["InstrumentButton"],
+                Content = new StackPanel { Spacing = 2, Children = { caption, value, graph } }
+            };
+            ToolTipService.SetToolTip(button, $"查看{label}趋势");
+            button.Click += (_, _) =>
+            {
+                selectedMetric = Instruments.Children.IndexOf(button);
+                Navigation.SelectedItem = PerformanceNav;
+                PageScroll.ChangeView(null, 0, null, true);
+                DrawCharts();
+            };
+            Instruments.Children.Add(button);
+            return new(label, unit, read, button, value, graph);
+        }
+
+        instruments =
+        [
+            Add("GPU 占用率", "%", point => point.Performance?.GpuPercent, "HomeLoad"),
+            Add("GPU 温度", " °C", point => point.Celsius, "Temperature"),
+            Add("功耗", " W", point => point.Performance?.PowerWatts, "PowerReading"),
+            Add("核心频率", " MHz", point => point.Performance?.CoreMhz, "CoreReading"),
+            Add("显存频率", " MHz", point => point.Performance?.MemoryMhz, "MemoryClockReading"),
+            Add("显存占用", " GiB", point => point.Performance?.MemoryUsedBytes / 1073741824d, "MemoryReading")
+        ];
+    }
+
+    private void LayoutInstruments(object sender, SizeChangedEventArgs args)
+    {
+        int columns = args.NewSize.Width >= 756 ? 6 : args.NewSize.Width >= 378 ? 3 : 2;
+        if (Instruments.ColumnDefinitions.Count == columns) return;
+        Instruments.ColumnDefinitions.Clear();
+        Instruments.RowDefinitions.Clear();
+        for (int i = 0; i < columns; i++) Instruments.ColumnDefinitions.Add(new());
+        for (int i = 0; i < instruments.Length; i++)
+        {
+            if (i % columns == 0) Instruments.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            var item = instruments[i];
+            Grid.SetColumn(item.Button, i % columns);
+            Grid.SetRow(item.Button, i / columns);
+            item.Graph.Visibility = ShowWhen(columns == 6);
+            item.Value.FontSize = columns == 6 ? 18 : 15;
+        }
+        DrawCharts();
+    }
+
     private void DisplayPerformance(Telemetry reading)
     {
+        foreach (var metric in instruments)
+        {
+            metric.Value.Text = Metric(metric.Read(reading), metric.Unit);
+            AutomationProperties.SetName(metric.Button, $"{metric.Label} {metric.Value.Text}");
+        }
         var metrics = reading.Performance;
-        HomeLoad.Text = metrics?.GpuPercent is { } percent ? $"{percent}%" : "—";
         HomeFanEmpty.Visibility = ShowWhen(homeFanRows.Count == 0);
         HomeGpu.Text = session?.Identity.Name ?? "—";
+        var state = reading.PState is int pstate ? $"P{pstate}" : "—";
         HomeDeviceDetail.Text = session == null ? "—" :
-            $"显存  {Memory(metrics?.MemoryTotalBytes)}\n驱动  {session.Identity.Driver}\nGPU 温度  {Temperature.Text}";
-        PerformanceValues.Text = string.Join('\n',
-            $"GPU 占用率    {HomeLoad.Text}",
-            $"显存    {Memory(metrics?.MemoryUsedBytes)} / {Memory(metrics?.MemoryTotalBytes)}",
-            $"核心频率    {Metric(metrics?.CoreMhz, " MHz")}",
-            $"显存频率    {Metric(metrics?.MemoryMhz, " MHz")}",
-            $"功耗    {Metric(metrics?.PowerWatts, " W")}",
-            $"P-State    {(reading.PState is int pstate ? $"P{pstate}" : "—")}");
+            $"显存   {Memory(metrics?.MemoryUsedBytes)} / {Memory(metrics?.MemoryTotalBytes)}\n驱动   {session.Identity.Driver}     ·     性能状态   {state}";
         if (history.Count == 0 || history[^1].Time < reading.Time)
             history.Add(reading);
         history.RemoveAll(item => DateTimeOffset.UtcNow - item.Time > TimeSpan.FromMinutes(5));
@@ -191,50 +255,67 @@ public sealed partial class MainWindow
     }
 
     private static string Memory(ulong? bytes) => bytes is { } value ? $"{value / 1073741824d:0.0} GiB" : "—";
-    private static string Metric<T>(T? value, string unit) where T : struct, IFormattable =>
-        value is T number ? number.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture) + unit : "—";
+    private static string Metric(double? value, string unit) => value is double number ? $"{number:0.#}{unit}" : "—";
 
     private void ResizeChart(object sender, SizeChangedEventArgs args) => DrawCharts();
-    private void ChangeChart(object sender, SelectionChangedEventArgs args) => DrawCharts();
 
     private void DrawCharts()
     {
-        if (HomeChartRange == null || PerformanceRange == null) return;
-        if (background) return;
-        if (ReferenceEquals(Navigation.SelectedItem, HomeNav) && HomeCards.Children.Contains(UtilizationCard)) DrawChart(HomeChart, HomeChartRange, 0);
-        if (!ReferenceEquals(Navigation.SelectedItem, PerformanceNav)) return;
-        DrawChart(PerformanceChart, PerformanceRange, Math.Max(0, ChartMetric.SelectedIndex));
-    }
-
-    private void DrawChart(Canvas canvas, TextBlock label, int metric)
-    {
-        var width = canvas.ActualWidth;
-        var height = canvas.ActualHeight;
-        if (width < 2 || height < 2) return;
+        if (background || instruments.Length == 0 || PerformanceRange == null) return;
         var now = DateTimeOffset.UtcNow;
         var span = HistorySeconds;
-        double? Value(Telemetry point) => metric switch
+        int first = history.FindIndex(point => (now - point.Time).TotalSeconds <= span);
+        bool performance = ReferenceEquals(Navigation.SelectedItem, PerformanceNav);
+        for (int i = 0; i < instruments.Length; i++)
         {
-            1 => point.Celsius,
-            2 => point.Performance?.PowerWatts,
-            _ => point.Performance?.GpuPercent
-        };
-        string unit = metric switch { 1 => " °C", 2 => " W", _ => "%" };
-        var samples = history.Where(point => (now - point.Time).TotalSeconds <= span).ToArray();
-        var values = samples.Select(Value).OfType<double>().ToArray();
-        var max = metric == 2 ? Math.Max(100, Math.Ceiling(values.DefaultIfEmpty(0).Max() / 50) * 50) : 100;
-        if (canvas.Children.Count == 0)
-        {
-            for (int row = 0; row < 4; row++)
-                canvas.Children.Add(new Line { Stroke = label.Foreground, StrokeThickness = 1, Opacity = .12 });
+            var metric = instruments[i];
+            bool selected = performance && selectedMetric == i;
+            if (selected) metric.Value.Foreground = Accent;
+            else metric.Value.ClearValue(TextBlock.ForegroundProperty);
+            if (metric.Graph.Visibility == Visibility.Visible)
+                DrawChart(metric.Graph, metric, first, now);
+            if (selected)
+            {
+                PerformanceValues.Text = $"{metric.Label}    {metric.Value.Text}";
+                DrawChart(PerformanceChart, metric, first, now, PerformanceRange);
+            }
         }
-        for (int row = 0; row < 4; row++)
+        if (ReferenceEquals(Navigation.SelectedItem, HomeNav) && HomeCards.Children.Contains(UtilizationCard))
+            DrawChart(HomeChart, instruments[0], first, now, HomeChartRange);
+    }
+
+    private void DrawChart(Canvas canvas, Instrument metric, int first, DateTimeOffset now, TextBlock? label = null)
+    {
+        double width = canvas.ActualWidth, height = canvas.ActualHeight;
+        if (width < 2 || height < 2) return;
+        int gridLines = label == null ? 0 : 4;
+        if (label != null && canvas.Children.Count == 0)
+            for (int i = 0; i < gridLines; i++)
+                canvas.Children.Add(new Line { Stroke = label.Foreground, StrokeThickness = 1, Opacity = .14 });
+        for (int row = 0; row < gridLines; row++)
         {
             var line = (Line)canvas.Children[row];
             line.X2 = width;
             line.Y1 = line.Y2 = 1 + (height - 2)*row/3;
         }
-        int series = 4, next = 0;
+
+        double min = double.PositiveInfinity, max = 0;
+        int start = first < 0 ? history.Count : first;
+        for (int i = start; i < history.Count; i++)
+        {
+            if (metric.Read(history[i]) is not double value) continue;
+            min = Math.Min(min, value);
+            max = Math.Max(max, value);
+        }
+        double ceiling = metric.Unit switch
+        {
+            "%" => 100,
+            " °C" => Math.Max(100, max),
+            " W" => Math.Max(50, Math.Ceiling(max / 50) * 50),
+            " MHz" => Math.Max(500, Math.Ceiling(max / 500) * 500),
+            _ => Math.Max(1, Math.Ceiling(max))
+        };
+        int series = gridLines, next = 0;
         Polyline? segment = null;
         DateTimeOffset? previous = null;
         void EndSegment()
@@ -243,20 +324,23 @@ public sealed partial class MainWindow
             while (segment.Points.Count > next) segment.Points.RemoveAt(segment.Points.Count - 1);
             segment = null;
         }
-        foreach (var point in samples)
+        int span = HistorySeconds;
+        var gap = timer.Interval.Add(TimeSpan.FromSeconds(1.5));
+        for (int i = start; i < history.Count; i++)
         {
-            if (Value(point) is not double value) { EndSegment(); continue; }
-            if (point.Time - previous > timer.Interval.Add(TimeSpan.FromSeconds(1.5))) EndSegment();
+            var point = history[i];
+            if (metric.Read(point) is not double value) { EndSegment(); continue; }
+            if (point.Time - previous > gap) EndSegment();
             if (segment == null)
             {
                 if (series == canvas.Children.Count)
-                    canvas.Children.Add(new Polyline { Stroke = accessibility.HighContrast ? label.Foreground : Accent,
-                        StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round });
+                    canvas.Children.Add(new Polyline { Stroke = Accent, StrokeThickness = label == null ? 1.5 : 2,
+                        StrokeLineJoin = PenLineJoin.Round });
                 segment = (Polyline)canvas.Children[series++];
                 next = 0;
             }
             var x = width * Math.Clamp(1 - (now - point.Time).TotalSeconds / span, 0, 1);
-            var y = 2 + (height - 4) * (1 - Math.Clamp(value / max, 0, 1));
+            var y = 2 + (height - 4) * (1 - Math.Clamp(value / ceiling, 0, 1));
             if (next == segment.Points.Count) segment.Points.Add(new Point(x, y));
             else segment.Points[next] = new Point(x, y);
             next++;
@@ -264,7 +348,8 @@ public sealed partial class MainWindow
         }
         EndSegment();
         while (canvas.Children.Count > series) canvas.Children.RemoveAt(canvas.Children.Count - 1);
-        label.Text = values.Length == 0 ? $"最近 {span} 秒 · —" :
-            $"最近 {span} 秒 · {values.Min():0.#}{unit} – {values.Max():0.#}{unit}";
+        if (label != null)
+            label.Text = double.IsInfinity(min) ? $"最近 {span} 秒 · —" :
+                $"最近 {span} 秒   ·   {min:0.#} – {max:0.#}{metric.Unit}";
     }
 }

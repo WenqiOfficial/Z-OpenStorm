@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
                 ?? Path.Combine(Path.GetTempPath(), "Z-OpenStorm", Guid.NewGuid().ToString("N"))
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Z-OpenStorm");
         InitializeComponent();
+        CreateInstruments();
         ModeBox.ItemsSource = ZoneStyle.Effects;
         Title = demo ? "Z-OpenStorm · 演示设备" : "Z-OpenStorm";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "OpenStorm.ico"));
@@ -73,9 +74,22 @@ public sealed partial class MainWindow : Window
 
     private void UpdateNavigationInsets(NavigationView navigation, NavigationViewDisplayModeChangedEventArgs? args)
     {
-        var padding = PageGrid.Padding;
-        padding.Top = navigation.DisplayMode == NavigationViewDisplayMode.Minimal ? 48 : 20;
-        PageGrid.Padding = padding;
+        var left = navigation.DisplayMode == NavigationViewDisplayMode.Minimal ? 52 : 20;
+        CommandBar.Padding = new Thickness(left, 12, 20, 10);
+        ArrangeCommands();
+    }
+
+    private void LayoutCommands(object sender, SizeChangedEventArgs args) => ArrangeCommands();
+
+    private void ArrangeCommands()
+    {
+        var available = CommandBar.ActualWidth - CommandBar.Padding.Left - CommandBar.Padding.Right;
+        bool narrow = available < 450;
+        Grid.SetRow(Commands, narrow ? 1 : 0);
+        Grid.SetColumn(Commands, narrow ? 0 : 2);
+        Grid.SetColumnSpan(Commands, narrow ? 3 : 1);
+        HomeProfile.MaxWidth = available < 620 ? Math.Clamp(available - 180, 68, 128) : 184;
+        DeviceBox.MaxWidth = Math.Clamp(available - (narrow ? 72 : 364), 88, 260);
     }
 
     private async void FirstLoad(object sender, RoutedEventArgs args)
@@ -222,9 +236,14 @@ public sealed partial class MainWindow : Window
         OutputIdleButton.IsEnabled = OutputLoadButton.IsEnabled = OutputButton.IsEnabled;
         LoadSwitch.IsEnabled = MusicSwitch.IsEnabled = lighting && !busy && !paused;
         TrayButton.IsEnabled = follower != null;
-        LightingNav.IsEnabled = lighting;
+        LightingNav.IsEnabled = LightingShortcut.IsEnabled = lighting;
+        InstrumentBar.Visibility = ShowWhen(session != null);
+        SceneToggle.Visibility = ShowWhen(session != null);
+        QuickProfiles.Visibility = ShowWhen(CanProfile);
+        QuickProfiles.IsEnabled = !busy && !profileLoadError;
         ProfilesNav.IsEnabled = CanProfile;
         PerformanceNav.IsEnabled = session != null;
+        if (Navigation.SelectedItem is NavigationViewItem { IsEnabled: false }) Navigation.SelectedItem = HomeNav;
         EnableProfileControls();
     }
     private void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -237,6 +256,8 @@ public sealed partial class MainWindow : Window
         FansPage.Visibility = ShowWhen(item == PerformanceNav);
         ProfilesPage.Visibility = ShowWhen(item == ProfilesNav);
         DevicePage.Visibility = ShowWhen(args.IsSettingsSelected);
+        EditLayoutButton.Visibility = HomePage.Visibility;
+        ArrangeScene();
         PageScroll.ChangeView(null, 0, null, true);
         if (syncing) return;
         AnimatePage(args.IsSettingsSelected ? DevicePage : item == LightingNav ? LightingPage :
@@ -545,8 +566,7 @@ public sealed partial class MainWindow : Window
             FanState.Text = control.Status;
         }
         stage?.Sample(reading);
-        StageClock.Text = Metric(reading.Performance?.CoreMhz, " MHz");
-        StageTemp.Text = Temperature.Text = reading.Celsius.HasValue ? $"{reading.Celsius} °C" : "—";
+        UpdateSceneContext();
         foreach (var fan in reading.Fans) AddChannel(fan.Channel);
         foreach (var (id, field) in fanRows)
         {
