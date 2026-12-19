@@ -43,7 +43,7 @@ public sealed partial class MainWindow
         ModelPanel.Visibility = Visibility.Collapsed;
         StageText.Visibility = Visibility.Visible;
         RestoreModelButton.IsEnabled = false;
-        StageTitle.Text = session?.Identity.Name.Replace("NVIDIA ", "").Replace(" · 演示", "") ?? "Z-OpenStorm";
+        StageTitle.Text = session?.Identity.Name.Replace("NVIDIA GeForce ", "").Replace(" · 演示", "") ?? "Z-OpenStorm";
         StageSeries.Text = session?.Identity.IsBaselineBoard == true ? "ZOTAC   /   至尊 PLUS OC" : "Z-OPENSTORM";
         if (session == null) return;
         string key = CardModel.BoardKey(session.Identity);
@@ -57,7 +57,7 @@ public sealed partial class MainWindow
             if (request != modelRequest || closed || !AppWindow.IsVisible || background) return;
             if (model.Board != key) throw new InvalidDataException("模型与板卡编号不匹配。");
             ModelPanel.Visibility = Visibility.Visible;
-            StageText.Visibility = ShowWhen(Stage.ActualWidth / Stage.Height >= 2.32);
+            StageText.Visibility = ShowWhen(Stage.ActualWidth >= 780);
             stage ??= new(ModelPanel, StageError);
             stage.Attach(model);
             stage.Sample(sample);
@@ -119,7 +119,7 @@ public sealed partial class MainWindow
     private void StageSizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (StageText == null) return;
-        StageText.Visibility = ShowWhen(args.NewSize.Width / args.NewSize.Height >= 2.32 || ModelPanel.Visibility == Visibility.Collapsed);
+        StageText.Visibility = ShowWhen(args.NewSize.Width >= 780 || ModelPanel.Visibility == Visibility.Collapsed);
         stage?.Invalidate();
     }
 

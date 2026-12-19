@@ -30,7 +30,12 @@ public sealed partial class MainWindow
         var signal = $@"Local\ZOpenStorm-{Guid.NewGuid():N}";
         using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
         using var icon = System.Diagnostics.Process.Start(Launcher, "--idle " + signal);
-        if (icon == null || !ready.WaitOne(1500)) return false;
+        if (icon == null) return false;
+        if (!ready.WaitOne(1500))
+        {
+            if (!icon.HasExited) icon.Kill();
+            return false;
+        }
         exiting = true;
         return true;
     }
@@ -178,7 +183,7 @@ public sealed partial class MainWindow
             SavePreferences(preferences with { AudioEndpoint = selected.Id });
             if (!MusicSwitch.IsOn || session == null) return;
             await ReleaseFollower();
-            if (!closed) follower = new(session, LoadSwitch.IsOn, true, selected.Id);
+            if (!closed) StartFollowing(LoadSwitch.IsOn, true);
         });
     }
 
@@ -217,6 +222,9 @@ public sealed partial class MainWindow
     private void ExitApplication(object sender, RoutedEventArgs args) => RequestExit();
     private void RequestExit()
     {
+        if (writingRecords) { exiting = true; closeAfterWrite = true; return; }
+        try { session?.Fans?.ReleaseControl(); }
+        catch (Exception ex) { ShowWindow(); Warning(ex.Message); return; }
         exiting = true;
         Close();
     }

@@ -180,7 +180,8 @@ public sealed partial class MainWindow : Window
             if (closeAfterWrite && !closed)
             {
                 closeAfterWrite = false;
-                Close();
+                if (exiting) RequestExit();
+                else if (!preferences.CloseToTray || !TryHideToTray()) RequestExit();
             }
         }
     }
@@ -440,8 +441,10 @@ public sealed partial class MainWindow : Window
     private async Task ReleaseFollower()
     {
         var previous = follower;
+        outputBank = previous?.Bank ?? outputBank;
         follower = null;
         if (previous != null) await previous.DisposeAsync();
+        UpdateScene();
     }
     private void StartFollowing(bool load, bool audio)
     {
@@ -451,6 +454,7 @@ public sealed partial class MainWindow : Window
         MusicSwitch.IsOn = audio;
         syncing = false;
         follower = new(session, load, audio, preferences.AudioEndpoint);
+        UpdateScene();
     }
     private async void ChangeFollowing(object sender, RoutedEventArgs args)
     {
@@ -601,6 +605,7 @@ public sealed partial class MainWindow : Window
         closed = true;
         timer.Stop();
         stage?.Dispose();
+        session?.Fans?.Dispose();
         tray?.Dispose();
         follower?.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }

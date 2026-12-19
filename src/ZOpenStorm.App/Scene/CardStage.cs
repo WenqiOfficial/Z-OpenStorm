@@ -42,7 +42,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         Dispose();
         size = Size();
         Marshal.ThrowExceptionForHR(CreateScene(((IWinRTObject)panel).NativeObject.ThisPtr, model.Vertices,
-            model.Vertices.Length, size.Width, size.Height, size.Scale, out handle));
+            model.Count, size.Width, size.Height, size.Scale, out handle));
         Invalidate();
     }
 
@@ -65,7 +65,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         frame.Accent = red ? new(1,.12f,.18f,1) : new(.14f,.76f,1,1);
         if (next != view)
         {
-            startPose = frame.Pose;
+            startPose = cameraPose;
             startSplit = frame.Viewport.Y;
             transition = Stopwatch.GetTimestamp();
             targetSplit = next == View.Performance ? 1 : 0;
@@ -140,9 +140,9 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
 
             float t = moving ? elapsed/.58f : 1;
             float ease = t*t*(3-2*t);
-            frame.Pose = Vector4.Lerp(startPose, targetPose, ease);
+            frame.Pose = cameraPose = Vector4.Lerp(startPose, targetPose, ease);
             float aspect = (float)size.Width / size.Height;
-            frame.Viewport = new(aspect, float.Lerp(startSplit, targetSplit, ease), aspect < 2.32f ? 0 : .34f, load);
+            frame.Viewport = new(aspect, float.Lerp(startSplit, targetSplit, ease), panel.ActualWidth < 780 ? 0 : .36f, load);
             if (live)
             {
                 phase = (phase + dt) % 3600;
@@ -164,6 +164,8 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
             failed(ex.Message);
         }
     }
+
+    private Vector4 cameraPose;
 
     private void Stop()
     {

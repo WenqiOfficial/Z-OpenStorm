@@ -8,7 +8,7 @@ namespace ZOpenStorm.App.Scene;
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct Vertex(Vector3 Position, Vector3 Normal, Vector3 Color, Vector4 Part, Vector2 Surface);
 
-internal sealed record CardModel(string Board, Vertex[] Vertices)
+internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
 {
     public static string BoardKey(DeviceIdentity id) =>
         $"{id.PciId & 65535:X4}-{id.PciId >> 16:X4}-{id.SubsystemId & 65535:X4}-{id.SubsystemId >> 16:X4}";
@@ -38,7 +38,8 @@ internal sealed record CardModel(string Board, Vertex[] Vertices)
         var nodes = root.GetProperty("nodes");
         var meshes = root.GetProperty("meshes");
         if (nodes.GetArrayLength() > 128 || meshes.GetArrayLength() > 128) throw Invalid();
-        var vertices = new List<Vertex>();
+        var draws = new List<(JsonElement Primitive, Vector3 Origin, Vector4 Part, int Count,
+            (int Offset, int Count, int Stride) Positions, (int Offset, int Count, int Stride) Indices)>();
         int batches = 0, total = 0;
         foreach (var node in nodes.EnumerateArray())
         {
@@ -56,47 +57,53 @@ internal sealed record CardModel(string Board, Vertex[] Vertices)
                     ? Accessor(root, data, accessor.GetInt32(), false) : default;
                 int count = indices.Stride == 0 ? positions.Count : indices.Count;
                 if (count % 3 != 0 || (total += count) > 600000) throw Invalid();
-                var color = new Vector3(.3f);
-                var surface = new Vector2(.5f, .45f);
-                if (primitive.TryGetProperty("material", out var material))
-                {
-                    var pbr = root.GetProperty("materials")[material.GetInt32()].GetProperty("pbrMetallicRoughness");
-                    surface = new(pbr.TryGetProperty("metallicFactor", out var metal) ? metal.GetSingle() : 1,
-                        pbr.TryGetProperty("roughnessFactor", out var rough) ? rough.GetSingle() : 1);
-                    if (!(surface.X is >= 0 and <= 1 && surface.Y is >= 0 and <= 1)) throw Invalid();
-                    var linear = Vector(pbr.GetProperty("baseColorFactor"));
-                    color = new(MathF.Pow(linear.X, 1/2.2f), MathF.Pow(linear.Y, 1/2.2f), MathF.Pow(linear.Z, 1/2.2f));
-                    if (!(linear.X >= 0 && linear.Y >= 0 && linear.Z >= 0 && linear.LengthSquared() <= 3)) throw Invalid();
-                }
-
-                Vector3 At(int index)
-                {
-                    int address = indices.Offset + index * indices.Stride;
-                    int vertex = indices.Stride switch
-                    {
-                        2 => BitConverter.ToUInt16(data, address),
-                        4 => BitConverter.ToInt32(data, address),
-                        _ => index
-                    };
-                    if ((uint)vertex >= positions.Count) throw Invalid();
-                    var result = origin + MemoryMarshal.Read<Vector3>(data.AsSpan(positions.Offset + positions.Stride * vertex));
-                    if (!(result.LengthSquared() <= .25f)) throw Invalid();
-                    return result;
-                }
-                for (int i = 0; i < count; i += 3)
-                {
-                    Vector3 a = At(i), b = At(i+1), c = At(i+2);
-                    var cross = Vector3.Cross(b-a, c-a);
-                    if (cross.LengthSquared() < 1e-22f) continue;
-                    var normal = Vector3.Normalize(cross);
-                    vertices.Add(new(a, normal, color, part, surface));
-                    vertices.Add(new(b, normal, color, part, surface));
-                    vertices.Add(new(c, normal, color, part, surface));
-                }
+                draws.Add((primitive, origin, part, count, positions, indices));
             }
         }
-        if (vertices.Count == 0) throw Invalid();
-        return new(board, vertices.ToArray());
+        var vertices = GC.AllocateUninitializedArray<Vertex>(total);
+        int cursor = 0;
+        foreach (var (primitive, origin, part, count, positions, indices) in draws)
+        {
+            var color = new Vector3(.3f);
+            var surface = new Vector2(.5f, .45f);
+            if (primitive.TryGetProperty("material", out var material))
+            {
+                var pbr = root.GetProperty("materials")[material.GetInt32()].GetProperty("pbrMetallicRoughness");
+                surface = new(pbr.TryGetProperty("metallicFactor", out var metal) ? metal.GetSingle() : 1,
+                    pbr.TryGetProperty("roughnessFactor", out var rough) ? rough.GetSingle() : 1);
+                if (!(surface.X is >= 0 and <= 1 && surface.Y is >= 0 and <= 1)) throw Invalid();
+                var linear = Vector(pbr.GetProperty("baseColorFactor"));
+                color = new(MathF.Pow(linear.X, 1/2.2f), MathF.Pow(linear.Y, 1/2.2f), MathF.Pow(linear.Z, 1/2.2f));
+                if (!(linear.X >= 0 && linear.Y >= 0 && linear.Z >= 0 && linear.LengthSquared() <= 3)) throw Invalid();
+            }
+
+            Vector3 At(int index)
+            {
+                int address = indices.Offset + index * indices.Stride;
+                int vertex = indices.Stride switch
+                {
+                    2 => BitConverter.ToUInt16(data, address),
+                    4 => BitConverter.ToInt32(data, address),
+                    _ => index
+                };
+                if ((uint)vertex >= positions.Count) throw Invalid();
+                var result = origin + MemoryMarshal.Read<Vector3>(data.AsSpan(positions.Offset + positions.Stride * vertex));
+                if (!(result.LengthSquared() <= .25f)) throw Invalid();
+                return result;
+            }
+            for (int i = 0; i < count; i += 3)
+            {
+                Vector3 a = At(i), b = At(i+1), c = At(i+2);
+                var cross = Vector3.Cross(b-a, c-a);
+                if (cross.LengthSquared() < 1e-22f) continue;
+                var normal = Vector3.Normalize(cross);
+                vertices[cursor++] = new(a, normal, color, part, surface);
+                vertices[cursor++] = new(b, normal, color, part, surface);
+                vertices[cursor++] = new(c, normal, color, part, surface);
+            }
+        }
+        if (cursor == 0) throw Invalid();
+        return new(board, vertices, cursor);
     }
 
     private static Vector4 Part(string name, Vector3 origin)

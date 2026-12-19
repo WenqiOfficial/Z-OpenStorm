@@ -219,7 +219,7 @@ try {
     Wait-Until '温度和独立双通道含有效零值' {
         (By-Id 'Temperature').Current.Name -eq '60 °C' -and (By-Name '通道 1 每分钟 615 转') -and (By-Name '通道 2 每分钟 0 转')
     }
-    Wait-Until '手动和曲线入口预留' { !(By-Name '手动').Current.IsEnabled -and !(By-Name '曲线').Current.IsEnabled }
+    Wait-Until '回放设备隐藏驱动调速' { !(By-Id 'ApplyFanButton') }
     Wait-Until '性能页显示占用率和显存' { (By-Id 'PerformanceValues').Current.Name -match 'GPU 占用率.*\d+%|显存' }
     Open-Page 'SettingsItem' '设置'
     Expand-Control (By-Name '设备与诊断')
