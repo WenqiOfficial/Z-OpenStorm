@@ -30,7 +30,10 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
         using var json = JsonDocument.Parse(Chunk(0x4E4F534A));
         var data = Chunk(0x004E4942);
         var root = json.RootElement;
-        var mapping = root.GetProperty("asset").GetProperty("extras").GetProperty("openStorm");
+        var asset = root.GetProperty("asset");
+        if (asset.GetProperty("version").GetString() != "2.0" || root.GetProperty("buffers").GetArrayLength() != 1 ||
+            root.GetProperty("buffers")[0].TryGetProperty("uri", out _)) throw Invalid();
+        var mapping = asset.GetProperty("extras").GetProperty("openStorm");
         var board = mapping.GetProperty("board").GetString();
         if (mapping.GetProperty("version").GetInt32() != 1 || board == null ||
             !System.Text.RegularExpressions.Regex.IsMatch(board, @"\A[0-9A-F]{4}(-[0-9A-F]{4}){3}\z"))
@@ -38,11 +41,12 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
         var nodes = root.GetProperty("nodes");
         var meshes = root.GetProperty("meshes");
         if (nodes.GetArrayLength() > 128 || meshes.GetArrayLength() > 128) throw Invalid();
-        var draws = new List<(JsonElement Primitive, Vector3 Origin, Vector4 Part, int Count,
+        var draws = new List<(int Node, JsonElement Primitive, Vector3 Origin, Vector4 Part, int Count,
             (int Offset, int Count, int Stride) Positions, (int Offset, int Count, int Stride) Indices)>();
-        int batches = 0, total = 0;
-        foreach (var node in nodes.EnumerateArray())
+        int total = 0;
+        for (int index = 0; index < nodes.GetArrayLength(); index++)
         {
+            var node = nodes[index];
             if (node.TryGetProperty("children", out _) || node.TryGetProperty("rotation", out _) ||
                 node.TryGetProperty("matrix", out _) || node.TryGetProperty("scale", out _)) throw Invalid();
             var origin = node.TryGetProperty("translation", out var move) ? Vector(move) : Vector3.Zero;
@@ -51,30 +55,37 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
             var mesh = meshes[node.GetProperty("mesh").GetInt32()];
             foreach (var primitive in mesh.GetProperty("primitives").EnumerateArray())
             {
-                if (++batches > 512 || Number(primitive, "mode", 4) != 4) throw Invalid();
+                if (draws.Count >= 512 || Number(primitive, "mode", 4) != 4) throw Invalid();
                 var positions = Accessor(root, data, primitive.GetProperty("attributes").GetProperty("POSITION").GetInt32(), true);
                 var indices = primitive.TryGetProperty("indices", out var accessor)
                     ? Accessor(root, data, accessor.GetInt32(), false) : default;
                 int count = indices.Stride == 0 ? positions.Count : indices.Count;
                 if (count % 3 != 0 || (total += count) > 600000) throw Invalid();
-                draws.Add((primitive, origin, part, count, positions, indices));
+                draws.Add((index, primitive, origin, part, count, positions, indices));
             }
         }
         var vertices = GC.AllocateUninitializedArray<Vertex>(total);
-        int cursor = 0;
-        foreach (var (primitive, origin, part, count, positions, indices) in draws)
+        int cursor = 0, nodeStart = 0, currentNode = -1;
+        foreach (var (node, primitive, origin, part, count, positions, indices) in draws)
         {
+            if (node != currentNode)
+            {
+                MapNode(vertices.AsSpan(nodeStart, cursor - nodeStart));
+                currentNode = node;
+                nodeStart = cursor;
+            }
             var color = new Vector3(.3f);
             var surface = new Vector2(.5f, .45f);
             if (primitive.TryGetProperty("material", out var material))
             {
-                var pbr = root.GetProperty("materials")[material.GetInt32()].GetProperty("pbrMetallicRoughness");
+                var definition = root.GetProperty("materials")[material.GetInt32()];
+                var pbr = definition.TryGetProperty("pbrMetallicRoughness", out var properties) ? properties : definition;
                 surface = new(pbr.TryGetProperty("metallicFactor", out var metal) ? metal.GetSingle() : 1,
                     pbr.TryGetProperty("roughnessFactor", out var rough) ? rough.GetSingle() : 1);
                 if (!(surface.X is >= 0 and <= 1 && surface.Y is >= 0 and <= 1)) throw Invalid();
-                var linear = Vector(pbr.GetProperty("baseColorFactor"));
+                var linear = pbr.TryGetProperty("baseColorFactor", out var factor) ? Vector(factor) : Vector3.One;
+                if (!(linear.X is >= 0 and <= 1 && linear.Y is >= 0 and <= 1 && linear.Z is >= 0 and <= 1)) throw Invalid();
                 color = new(MathF.Pow(linear.X, 1/2.2f), MathF.Pow(linear.Y, 1/2.2f), MathF.Pow(linear.Z, 1/2.2f));
-                if (!(linear.X >= 0 && linear.Y >= 0 && linear.Z >= 0 && linear.LengthSquared() <= 3)) throw Invalid();
             }
 
             Vector3 At(int index)
@@ -103,7 +114,33 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
             }
         }
         if (cursor == 0) throw Invalid();
+        MapNode(vertices.AsSpan(nodeStart, cursor - nodeStart));
         return new(board, vertices, cursor);
+    }
+
+    // Material splits share a single light path or die centre across the entire node.
+    private static void MapNode(Span<Vertex> vertices)
+    {
+        if (vertices.IsEmpty || vertices[0].Part.W is not (3 or 4 or 5 or 7)) return;
+        Vector3 min = vertices[0].Position, max = min;
+        foreach (ref readonly var vertex in vertices)
+        {
+            min = Vector3.Min(min, vertex.Position);
+            max = Vector3.Max(max, vertex.Position);
+        }
+        Vector4 part = vertices[0].Part;
+        var centre = (min + max) * .5f;
+        if (part.W is 3 or 7)
+        {
+            part.X = min.X;
+            part.Y = 1 / Math.Max(.0001f, max.X - min.X);
+        }
+        else
+        {
+            part.X = centre.X;
+            part.Y = centre.Y;
+        }
+        foreach (ref var vertex in vertices) vertex = vertex with { Part = part };
     }
 
     private static Vector4 Part(string name, Vector3 origin)
@@ -115,6 +152,7 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
             "die" => (-.017f, 5),
             "cooler" => (.012f, 6),
             "shroud" => (.049f, 0),
+            "bezel" => (.049f, 7),
             "logo" => (.049f, 3),
             "ring" => (-.078f, 4),
             "rotor" => (origin.Z > 0 ? .086f : -.095f,

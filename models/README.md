@@ -21,7 +21,8 @@
 | 节点名称 | 行为 |
 | --- | --- |
 | `rotor.1.left`、`rotor.2.center` | 第二段指定 RPM 通道 1 或 2，绕局部 Z 轴转动，translation.z 区分正反面 |
-| `logo`、`ring` | 侧标与背板灯圈，分别使用灯区 0、1 的颜色和动画 |
+| `logo`、`bezel` | 侧标与可选的灯罩反光面。灯区 0 的流动效果沿每个节点的 X 轴展开 |
+| `ring.left`、`ring.right` | 灯区 1 的环形动画。每个灯圈单独一个节点，沿 XY 平面围绕节点包围盒中心运动 |
 | `backplate`、`pcb`、`die` | 背板、板身和核心依次分离，核心移至前景 |
 | `cooler`、`shroud` | 散热器与外壳向正面移出 |
 | 其他 | 随整卡运动 |
@@ -32,7 +33,7 @@
 
 [建模源稿](build_2080ti.py) 用 Python 3.11、NumPy 和 xatlas 0.0.11 生成网格与 UV。运行 `python models/build_2080ti.py` 会重建同目录的 GLB。样例是按外形制作的原创示意模型，风扇通道分配、内部布局和待机灯位均为视觉近似。
 
-在 [Arachne](https://github.com/AvroraCL/arachne) 继续涂装时，按命名材质槽编辑。导出后保留板卡标记和转轴。可选用其 [CLI](https://github.com/AvroraCL/arachne/blob/main/docs/cli-modeling.md) 检查材质引用。
+[Arachne](https://github.com/AvroraCL/arachne) 可用于编辑命名材质槽。导出后保留板卡标记、部件名称和转轴。可选用其 [CLI](https://github.com/AvroraCL/arachne/blob/main/docs/cli-modeling.md) 检查材质引用。内置模型在 0.3.4 版中通过检查，14 个材质槽均有图元引用。
 
 ```powershell
 arachne part check-materials --glb models/10DE-1E07-19DA-2513.glb --json

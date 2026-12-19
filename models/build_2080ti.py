@@ -110,6 +110,18 @@ box("4EA1CB", -18, 0, -15.5, 27, 27, .5)
 for x in (-37, 1):
     for y in range(-16, 17, 3):
         box(gold, x, y, -17, 1.4, 1, 1)
+        box(black, x, y, -16, .75, .8, .1)
+for y in (-18, 18):
+    for x in range(-34, 0, 2):
+        box(copper, x, y, -17, .9, 1.6, .25)
+        box(steel, x, y, -16.75, .9, .48, .15)
+for i in range(6):
+    for j in range(6):
+        x, y = -28.5 + i*4.2, -10.5 + j*4.2
+        box("214C62", x, y, -15, 3.94, 3.95, .1)
+        for line in range(3):
+            box("4988A1", x, y + line*1.05 - 1.05, -14.9, 3.3, .76, .04)
+box("102422", -18, 0, -14.85, 17, 6, .1)
 
 part("cooler")
 box(copper, -18, 0, -15, 70, 72, 3)
@@ -170,9 +182,9 @@ for x in (-121, 17, 118):
         disc(steel, x, y, -27.5, 2.2, 1, 6)
         box(black, x, y, -28, 3, .65, 1)
 
-part("ring")
-for x in (-48, 66):
-    ring("FBFFFF", x, 0, -35, 28, 2.4, 2)
+for side, x in (("left", -48), ("right", 66)):
+    part("ring." + side, x, 0, -35)
+    ring("FBFFFF", 0, 0, 0, 28, 2.4, 2)
 
 part("shroud")
 for side in (-1, 1):
@@ -198,32 +210,59 @@ for x in (-97, 2, 101):
     ring(gunmetal, x, 0, 25.5, 48.5, 2.5, 1)
     ring(steel, x, 0, 26.5, 46.3, .7, .5)
     ring(graphite, x, 0, 26.5, 48.4, 1.6, .6)
-box(black, 33, 55, -1, 78, 5, 21, 1)
 box(graphite, -69, 55, 1, 102, 3, 17)
 
+part("bezel")
+box(black, 33, 55, -1, 78, 5, 21, 1)
+for x in (-3, 69):
+    box(gunmetal, x, 57.55, 1, .55, .35, 16)
+
+# Continuous outlines keep the lettering readable at shallow camera angles.
+rim = [(1, 0), (5, 0), (6, 1), (6, 7), (5, 8), (1, 8), (0, 7), (0, 1), (1, 0)]
 glyphs = {
-    "Z":"1111/0001/0010/0100/1111", "O":"0110/1001/1001/1001/0110",
-    "T":"1111/0110/0110/0110/0110", "A":"0110/1001/1111/1001/1001",
-    "C":"0111/1000/1000/1000/0111", "G":"0111/1000/1011/1001/0111",
-    "E":"1111/1000/1110/1000/1111", "F":"1111/1000/1110/1000/1000",
-    "R":"1110/1001/1110/1010/1001", "X":"1001/1001/0110/1001/1001",
-    " ":"0000/0000/0000/0000/0000"
+    "Z": [[(0,0),(6,0),(0,8),(6,8)]],
+    "O": [rim],
+    "T": [[(0,0),(6,0)], [(3,0),(3,8)]],
+    "A": [[(0,8),(2.8,0),(3.2,0),(6,8)], [(1,5.2),(5,5.2)]],
+    "C": [[(6,0),(1,0),(0,1),(0,7),(1,8),(6,8)]],
+    "G": [[(6,0), (1,0), (0,1), (0,7), (1,8), (5,8), (6,7), (6,4), (3.5,4)]],
+    "E": [[(6,0),(0,0),(0,8),(6,8)], [(0,4),(4.6,4)]],
+    "F": [[(6,0),(0,0),(0,8)], [(0,4),(4.6,4)]],
+    "R": [[(0,8),(0,0),(5,0),(6,1),(6,3),(5,4),(0,4)], [(2.4,4),(6,8)]],
+    "X": [[(0,0),(6,8)], [(6,0),(0,8)]],
+    "U": [[(0,0),(0,7),(1,8),(5,8),(6,7),(6,0)]],
+    "1": [[(1,2),(3,0),(3,8)], [(1,8),(5,8)]],
+    "2": [[(0,1),(1,0),(5,0),(6,1),(6,3),(0,8),(6,8)]],
+    "0": [rim, [(1,7),(5,1)]],
+    " ": []
 }
 
 
-def lettering(text, x, y, z, scale):
+def lettering(text, x, y, z, scale, *, italic=0, front=False):
     for letter in text:
-        for row, pixels in enumerate(glyphs[letter].split("/")):
-            for column, bit in enumerate(pixels):
-                if bit == "1":
-                    box(chrome, x+column*scale, y, z+row*scale, scale, .6, scale)
-        x += scale*5
+        for stroke in glyphs[letter]:
+            for (a, b), (c, d) in zip(stroke, stroke[1:]):
+                length = ((c-a)**2 + (d-b)**2)**.5
+                dx, dy = (c-a)/length, (d-b)/length
+                edge = []
+                for u, v, offset, width in [(a,b,-.54,-.78),(c,d,.54,-.78),(c,d,.54,.78),(a,b,-.54,.78)]:
+                    row = v + offset*dy + width*dx
+                    column = u + offset*dx - width*dy + italic*(4-row)
+                    edge.append((x+column*scale, row*scale))
+                if front:
+                    face(chrome, *((px, y-row, z) for px, row in edge))
+                else:
+                    face(chrome, *((px, y, z+row) for px, row in edge))
+        x += scale*9
 
 
-lettering("GEFORCE RTX", -114, 56.8, 5, 1.65)
+part("die")
+lettering("TU102", -24.4, 1.2, -14.7, .30, front=True)
+part("shroud")
+lettering("GEFORCE RTX", -113.5, 56.8, 5.6, .93)
 part("logo")
-lettering("ZOTAC", 2, 58, 3, 2.55)
-box(chrome, 32, 58, 17, 63, 1, .9)
+lettering("ZOTAC", 4, 58, 3.1, 1.36, italic=.18)
+box(chrome, 32.5, 58, 16.8, 63, .45, .55)
 
 
 def rotor(name, x, radius, z, direction):
@@ -270,7 +309,8 @@ finishes = {
     steel: ("Brushed alloy", .9, .32), chrome: ("Polished alloy", .95, .21),
     copper: ("Copper", .88, .29), gold: ("Contacts", .88, .22),
     "18463B": ("Package", .2, .44), "102422": ("Solder mask", .14, .48),
-    "4EA1CB": ("Silicon", .62, .19), "FBFFFF": ("Diffuser", 0, .32)
+    "4EA1CB": ("Silicon", .62, .19), "FBFFFF": ("Diffuser", 0, .32),
+    "214C62": ("Die tiles", .6, .23), "4988A1": ("Die interconnect", .8, .17)
 }
 
 atlas = xatlas.Atlas()

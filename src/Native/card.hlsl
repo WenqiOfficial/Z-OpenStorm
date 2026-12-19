@@ -15,7 +15,7 @@ struct Vertex
     float3 position : POSITION;
     float3 normal : NORMAL;
     float3 color : COLOR;
-    float4 part : TEXCOORD;  // pivot XY, explosion displacement, functional group
+    float4 part : TEXCOORD;  // pivot XY or span, explosion displacement, functional group
     float2 surface : TEXCOORD1;
 };
 
@@ -66,16 +66,18 @@ Pixel model(Vertex v)
         v.normal.xy = rotate(v.normal.xy, angle);
     }
     p.local = pos;
+    if (p.group == 3 || p.group == 7) p.uv.x = (pos.x - v.part.x) * v.part.y;
+    if (p.group == 4) p.uv = pos.xy - v.part.xy;
     pos.z += v.part.z * viewport.y;
     pos = camera(pos);
     pos.x += v.part.z * viewport.y * .96;
     if (p.group == 5) {
-        float3 chip = p.local - float3(-.018,0,-.017);
-        float3 inset = float3(rotate(chip.xy, -.24)*1.52, chip.z) + float3(-.085,-.031,.145);
+        float2 chip = p.local.xy - v.part.xy;
+        float3 inset = float3(rotate(chip, -.24)*1.52, p.local.z) + float3(-.085,-.031,.162);
         pos = lerp(pos, inset, viewport.y);
-        v.normal = lerp(v.normal, float3(0,0,1)*sign(v.normal.z), viewport.y*.4);
     }
     p.normal = camera(v.normal);
+    if (p.group == 5) p.normal = lerp(p.normal, float3(rotate(v.normal.xy, -.24),v.normal.z), viewport.y);
     p.color = v.color;
     p.surface = v.surface;
     float w = 1 - pos.z * .78;
@@ -130,9 +132,9 @@ float3 emit(float4 lamp, float u, float2 settings)
 float4 shade(Pixel p) : SV_TARGET
 {
     if (p.group < 0) return float4(studio(p.uv), 1);
-    if (p.group == 3) return float4(emit(logo,saturate(p.local.x*15),effects.xy),1);
+    if (p.group == 3) return float4(emit(logo,saturate(p.uv.x),effects.xy),1);
     if (p.group == 4) {
-        float u = atan2(p.local.y, p.local.x - (p.local.x < 0 ? -.048 : .066))/6.283+.5;
+        float u = atan2(p.uv.y, p.uv.x)/6.283+.5;
         return float4(emit(ring,u,effects.zw),1);
     }
     float3 n = normalize(p.normal);
@@ -148,9 +150,8 @@ float4 shade(Pixel p) : SV_TARGET
     lit += (.02 + .28*edge + .115*saturate(-n.y))*accent.rgb;
     float sheen = exp(-abs(p.local.x - .58*p.local.y - .09)*22);
     lit += (.025 + .15*metal)*sheen*float3(.78,.85,1);
-    if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.08 + viewport.w*.32);
+    if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.035 + viewport.w*.165);
     if (p.group == 6) lit = lit*.72 + .09*telemetry.w*accent.rgb;
-    if (p.local.y > .049 && abs(p.local.x-.03)<.045)
-        lit += logo.rgb*.18*exp(-abs(p.local.z-.008)*120);
+    if (p.group == 7) lit += emit(logo, saturate(p.uv.x), effects.xy) * .095;
     return float4(lit*outputState.w,1);
 }
