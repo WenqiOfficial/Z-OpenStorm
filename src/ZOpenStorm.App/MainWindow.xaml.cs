@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
                 ?? Path.Combine(Path.GetTempPath(), "Z-OpenStorm", Guid.NewGuid().ToString("N"))
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Z-OpenStorm");
         InitializeComponent();
+        ModeBox.ItemsSource = ZoneStyle.Effects;
         Title = demo ? "Z-OpenStorm · 演示设备" : "Z-OpenStorm";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "OpenStorm.ico"));
         Status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => ShowStatus());
@@ -45,6 +46,8 @@ public sealed partial class MainWindow : Window
         UpdateNavigationInsets(Navigation, null);
         Navigation.SelectedItem = HomeNav;
         PageGrid.Loaded += FirstLoad;
+        PageScroll.ViewChanged += (_, _) => UpdateStageVisibility();
+        ModelPanel.CompositionScaleChanged += (_, _) => stage?.Invalidate();
         timer.Tick += Poll;
         AppWindow.Closing += (_, e) =>
         {
@@ -101,6 +104,7 @@ public sealed partial class MainWindow : Window
         var previous = session?.Identity.Key;
         session = null;
         reconnect = false;
+        outputBank = null;
         records = [];
         fanRows.Clear();
         FanRows.Children.Clear();
@@ -116,6 +120,7 @@ public sealed partial class MainWindow : Window
             LoadProfiles();
             SetPresets([]);
             DisplaySensors(sample);
+            await LoadScene();
             return;
         }
         var device = discovery.Devices[i];
@@ -133,6 +138,7 @@ public sealed partial class MainWindow : Window
         if (records.Length > 0) PaintEditor();
         LoadProfiles();
         SetPresets(session.Store.Presets());
+        await LoadScene();
         Status.Text = "";
     }
     private async Task Work(Func<Task> operation, bool cancellable = false)
@@ -182,6 +188,7 @@ public sealed partial class MainWindow : Window
         DeviceBadge.Text = session?.Identity.Name ?? "未检测到显卡";
         DetectButton.IsEnabled = !busy;
         ExportButton.IsEnabled = !busy;
+        ImportModelButton.IsEnabled = !busy && session != null;
         RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup;
         UndoButton.IsEnabled = lighting && !busy && session!.CanUndo;
         ApplyButton.IsEnabled = lighting && !busy && records[0].Power && drafts.Count > 0 &&
@@ -211,6 +218,11 @@ public sealed partial class MainWindow : Window
         ProfilesPage.Visibility = ShowWhen(item == ProfilesNav);
         DevicePage.Visibility = ShowWhen(args.IsSettingsSelected);
         PageScroll.ChangeView(null, 0, null, true);
+        if (syncing) return;
+        AnimatePage(args.IsSettingsSelected ? DevicePage : item == LightingNav ? LightingPage :
+            item == PerformanceNav ? FansPage : item == ProfilesNav ? ProfilesPage : HomePage);
+        UpdateScene();
+        DrawCharts();
     }
     private static Visibility ShowWhen(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
     private async void RefreshDevices(object sender, RoutedEventArgs args) => await Work(Scan, cancellable: true);
@@ -256,7 +268,9 @@ public sealed partial class MainWindow : Window
             ZoneTitle.Text = ZoneName(Key);
             ZoneChoices.SelectedIndex = zone;
             PowerSwitch.IsOn = records[0].Power;
-            ModeBox.SelectedIndex = style.Mode switch { 0 => 0, 5 => 1, 11 => 2, _ => -1 };
+            ModeBox.SelectedIndex = style.Mode < ZoneStyle.Effects.Count ? style.Mode : -1;
+            EffectSpeed.Value = style.Speed;
+            DirectionBox.SelectedIndex = style.Direction <= 4 ? style.Direction : 0;
             Brightness.Value = Math.Min(100, (int)style.Brightness);
             BrightnessValue.Text = $"{style.Brightness}%";
             HexBox.Text = style.Color;
@@ -287,19 +301,25 @@ public sealed partial class MainWindow : Window
         HomeBrightness.Value = Math.Min(100, (int)style.Brightness);
         HomeSwatch.Background = Swatch.Background;
         HomePicker.Color = Picker.Color;
+        QuickValue.Text = $"{style.Brightness}%";
+        AnimationControls.Visibility = ShowWhen(style.Mode is not (0 or 5));
+        DirectionBox.Visibility = ShowWhen(style.Mode is 2 or 8 or 9 or 10 or 11 or 12);
+        EffectSpeed.Visibility = ShowWhen(style.Mode != 11);
+        UpdateScene();
     }
     private void EditDraft()
     {
         if (syncing || records.Length == 0) return;
         BrightnessValue.Text = $"{Brightness.Value:0}%";
         var color = ParseColor(HexBox.Text);
-        if (color == null || ModeBox.SelectedItem is not ComboBoxItem mode)
+        if (color == null || ModeBox.SelectedIndex < 0)
         {
             ApplyButton.IsEnabled = HomeApplyButton.IsEnabled = false;
             Status.Text = color == null ? "请输入 #RRGGBB 颜色值" : "请选择灯效";
             return;
         }
-        var style = new ZoneStyle(HexBox.Text.ToUpperInvariant(), (byte)Brightness.Value, byte.Parse((string)mode.Tag));
+        var style = new ZoneStyle(HexBox.Text.ToUpperInvariant(), (byte)Brightness.Value,
+            (byte)ModeBox.SelectedIndex, (byte)EffectSpeed.Value, (byte)Math.Max(0, DirectionBox.SelectedIndex));
         if (style == records.Single(r => r.Key == Key).Style) drafts.Remove(Key);
         else drafts[Key] = style;
         syncing = true;
@@ -386,6 +406,8 @@ public sealed partial class MainWindow : Window
     {
         byte bank = sender is Button { Tag: string tag } ? byte.Parse(tag) : Key.Bank;
         await Task.Run(() => session!.RequestBank(bank));
+        outputBank = bank;
+        UpdateScene();
         Status.Text = bank == 0 ? "已请求输出待机方案" : "已请求输出负载方案";
     });
     private async Task StopFollowing()
@@ -456,6 +478,9 @@ public sealed partial class MainWindow : Window
             { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
         if (background == hidden) return;
         background = hidden;
+        UpdateStageVisibility();
+        if (background) stage?.Dispose();
+        else if (session != null) _ = LoadScene();
         timer.Stop();
         if (!hidden || profiles.Automatic) timer.Start();
         if (!hidden) Poll(this, EventArgs.Empty);
@@ -481,7 +506,9 @@ public sealed partial class MainWindow : Window
     private void DisplaySensors(Telemetry reading)
     {
         sample = reading;
-        Temperature.Text = reading.Celsius.HasValue ? $"{reading.Celsius} °C" : "—";
+        stage?.Sample(reading);
+        StageClock.Text = Metric(reading.Performance?.CoreMhz, " MHz");
+        StageTemp.Text = Temperature.Text = reading.Celsius.HasValue ? $"{reading.Celsius} °C" : "—";
         foreach (var fan in reading.Fans) AddChannel(fan.Channel);
         foreach (var (id, field) in fanRows)
         {
@@ -526,6 +553,7 @@ public sealed partial class MainWindow : Window
         finally { polling = false; }
         if (!closed)
         {
+            if (follower != null) UpdateScene();
             FollowStatus.Text = paused ? "后台任务已暂停" : follower?.Status ?? "";
             await CheckAutomaticProfile();
         }
@@ -553,6 +581,7 @@ public sealed partial class MainWindow : Window
     {
         closed = true;
         timer.Stop();
+        stage?.Dispose();
         tray?.Dispose();
         follower?.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }

@@ -8,7 +8,7 @@ public sealed record LightingProfile(Guid Id, string Name, string Device, bool? 
     {
         if (records.Length != 6) throw new InvalidOperationException("灯光记录尚未读取。");
         var profile = new LightingProfile(Guid.NewGuid(), name.Trim(), device, records[0].Power,
-            records.Where(record => record.Key.Zone < 2 && record.Style is { Mode: 0 or 5 or 11, Brightness: <= 100 })
+            records.Where(record => record.Key.Zone < 2 && record.Style is { Mode: <= 12, Brightness: <= 100, Speed: <= 100, Direction: <= 4 })
                 .Select(record => new ProfileZone(record.Key, record.Style)).ToArray());
         profile.Validate(device);
         return profile;

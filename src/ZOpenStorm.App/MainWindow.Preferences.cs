@@ -12,9 +12,9 @@ namespace ZOpenStorm.App;
 public sealed partial class MainWindow
 {
     private sealed record Preferences(int Version, string[] Modules, int Theme, int Interval, int History,
-        bool StartMinimized, bool CloseToTray, string? AudioEndpoint);
+        bool StartMinimized, bool CloseToTray, string? AudioEndpoint, bool ReduceMotion = false);
 
-    private Preferences preferences = new(1, DefaultModules, 0, 0, 0, false, false, null);
+    private Preferences preferences = new(1, DefaultModules, 2, 0, 0, false, false, null);
     private string PreferencesPath => Path.Combine(settingsRoot, "interface.json");
     private bool syncingPreferences = true;
     private bool exiting;
@@ -61,7 +61,7 @@ public sealed partial class MainWindow
                 preferences = loaded with
                 {
                     Modules = loaded.Modules.Where(DefaultModules.Contains).Distinct().ToArray(),
-                    Theme = Math.Clamp(loaded.Theme, 0, 2),
+                    Theme = Math.Clamp(loaded.Theme, 0, 3),
                     Interval = Math.Clamp(loaded.Interval, 0, 2),
                     History = Math.Clamp(loaded.History, 0, 2)
                 };
@@ -86,12 +86,14 @@ public sealed partial class MainWindow
 
     private void ApplyPreferences()
     {
+        MotionSwitch.IsOn = preferences.ReduceMotion;
         ThemeChoice.SelectedIndex = preferences.Theme;
         SampleChoice.SelectedIndex = preferences.Interval;
         HistoryChoice.SelectedIndex = preferences.History;
         MinimizedSwitch.IsOn = preferences.StartMinimized;
         CloseToTraySwitch.IsOn = preferences.CloseToTray;
-        Root.RequestedTheme = preferences.Theme switch { 1 => ElementTheme.Light, 2 => ElementTheme.Dark, _ => ElementTheme.Default };
+        Root.RequestedTheme = preferences.Theme switch { 1 => ElementTheme.Light, 2 or 3 => ElementTheme.Dark, _ => ElementTheme.Default };
+        ApplyPalette();
         timer.Interval = TimeSpan.FromSeconds(preferences.Interval + 1);
     }
 
@@ -108,7 +110,7 @@ public sealed partial class MainWindow
         {
             SavePreferences(preferences with
             {
-                Theme = ThemeChoice.SelectedIndex, Interval = SampleChoice.SelectedIndex, History = HistoryChoice.SelectedIndex,
+                Theme = ThemeChoice.SelectedIndex, ReduceMotion = MotionSwitch.IsOn, Interval = SampleChoice.SelectedIndex, History = HistoryChoice.SelectedIndex,
                 StartMinimized = MinimizedSwitch.IsOn, CloseToTray = CloseToTraySwitch.IsOn
             });
             ApplyPreferences();

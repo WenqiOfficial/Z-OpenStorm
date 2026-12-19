@@ -19,14 +19,19 @@ public readonly record struct ZoneKey
         new ZoneKey[] { new(0, 0), new(0, 1), new(0, 2), new(1, 0), new(1, 1), new(1, 2) });
 }
 
-public sealed record ZoneStyle(string Color, byte Brightness, byte Mode)
+public sealed record ZoneStyle(string Color, byte Brightness, byte Mode, byte Speed = 50, byte Direction = 0)
 {
+    public static IReadOnlyList<string> Effects { get; } = Array.AsReadOnly(new[]
+    {
+        "常亮", "呼吸", "流动", "频闪", "RB", "Shine", "随机", "循环", "彩虹", "跑马灯", "滴落", "Dance", "滑动"
+    });
+
     public void Validate()
     {
         if (Color is not { Length: 7 } || Color[0] != '#' || !Color[1..].All(Uri.IsHexDigit))
             throw new FormatException("颜色格式为 #RRGGBB。");
-        if (Brightness > 100 || Mode is not (0 or 5 or 11))
-            throw new ArgumentOutOfRangeException(nameof(Brightness), "效果或亮度超出范围。");
+        if (Brightness > 100 || Mode >= Effects.Count || Speed > 100 || Direction > 4)
+            throw new ArgumentOutOfRangeException(nameof(Brightness), "灯光参数超出范围。");
     }
 }
 
@@ -50,7 +55,7 @@ public sealed record ZoneRecord
         get
         {
             var bytes = Convert.FromHexString(Raw);
-            return new($"#{Convert.ToHexString(bytes.AsSpan(7, 3))}", bytes[11], bytes[6]);
+            return new($"#{Convert.ToHexString(bytes.AsSpan(7, 3))}", bytes[11], bytes[6], bytes[10], bytes[12]);
         }
     }
 
@@ -61,7 +66,9 @@ public sealed record ZoneRecord
         var bytes = Convert.FromHexString(Raw);
         bytes[6] = style.Brightness == 0 ? (byte)0 : style.Mode;
         (style.Brightness == 0 ? new byte[] { 1, 1, 1 } : Convert.FromHexString(style.Color[1..])).CopyTo(bytes, 7);
+        bytes[10] = style.Speed;
         bytes[11] = style.Brightness;
+        bytes[12] = style.Direction;
         return new(Key, Convert.ToHexString(bytes));
     }
 

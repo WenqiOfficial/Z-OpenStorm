@@ -20,7 +20,7 @@ public sealed partial class MainWindow
     private LightingProfile? SelectedProfile => ProfileList.SelectedItem is ProfileRow selected
         ? profiles.Profiles.FirstOrDefault(profile => profile.Id == selected.Id) : null;
 
-    private static string EffectName(byte mode) => mode switch { 0 => "常亮", 5 => "Shine", 11 => "Dance", _ => "—" };
+    private static string EffectName(byte mode) => mode < ZoneStyle.Effects.Count ? ZoneStyle.Effects[mode] : "—";
 
     private void LoadProfiles()
     {
@@ -104,8 +104,21 @@ public sealed partial class MainWindow
     private void RenderProfileDetails()
     {
         var profile = SelectedProfile;
+        UpdateScene();
+        ProfileColors.Children.Clear();
         ProfileTitle.Text = profile?.Name ?? "方案详情";
         if (profile == null) { ProfileDetails.Text = ""; return; }
+        foreach (var zone in profile.Zones)
+        {
+            var swatch = new Border
+            {
+                Width = 46, Height = 8, CornerRadius = new CornerRadius(4),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(ParseColor(zone.Style.Color)!.Value),
+                Opacity = Math.Max(.12, zone.Style.Brightness / 100d)
+            };
+            ToolTipService.SetToolTip(swatch, ZoneName(zone.Key));
+            ProfileColors.Children.Add(swatch);
+        }
         var lines = profile.Zones.Select(zone =>
             $"{(zone.Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(zone.Key)}   {zone.Style.Color}   {zone.Style.Brightness}%   {EffectName(zone.Style.Mode)}");
         if (profile.Power is { } power) lines = new[] { power ? "整卡灯光开" : "整卡灯光关" }.Concat(lines);

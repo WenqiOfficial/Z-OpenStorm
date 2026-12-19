@@ -200,7 +200,9 @@ public sealed partial class MainWindow
     private void DrawCharts()
     {
         if (HomeChartRange == null || PerformanceRange == null) return;
-        DrawChart(HomeChart, HomeChartRange, 0);
+        if (background) return;
+        if (ReferenceEquals(Navigation.SelectedItem, HomeNav) && HomeCards.Children.Contains(UtilizationCard)) DrawChart(HomeChart, HomeChartRange, 0);
+        if (!ReferenceEquals(Navigation.SelectedItem, PerformanceNav)) return;
         DrawChart(PerformanceChart, PerformanceRange, Math.Max(0, ChartMetric.SelectedIndex));
     }
 
@@ -221,29 +223,47 @@ public sealed partial class MainWindow
         var samples = history.Where(point => (now - point.Time).TotalSeconds <= span).ToArray();
         var values = samples.Select(Value).OfType<double>().ToArray();
         var max = metric == 2 ? Math.Max(100, Math.Ceiling(values.DefaultIfEmpty(0).Max() / 50) * 50) : 100;
-        canvas.Children.Clear();
-        var lines = new PathGeometry();
-        PathFigure? segment = null;
+        if (canvas.Children.Count == 0)
+        {
+            for (int row = 0; row < 4; row++)
+                canvas.Children.Add(new Line { Stroke = label.Foreground, StrokeThickness = 1, Opacity = .12 });
+        }
+        for (int row = 0; row < 4; row++)
+        {
+            var line = (Line)canvas.Children[row];
+            line.X2 = width;
+            line.Y1 = line.Y2 = 1 + (height - 2)*row/3;
+        }
+        int series = 4, next = 0;
+        Polyline? segment = null;
         DateTimeOffset? previous = null;
+        void EndSegment()
+        {
+            if (segment == null) return;
+            while (segment.Points.Count > next) segment.Points.RemoveAt(segment.Points.Count - 1);
+            segment = null;
+        }
         foreach (var point in samples)
         {
-            if (Value(point) is not double value) { segment = null; continue; }
+            if (Value(point) is not double value) { EndSegment(); continue; }
+            if (point.Time - previous > timer.Interval.Add(TimeSpan.FromSeconds(1.5))) EndSegment();
+            if (segment == null)
+            {
+                if (series == canvas.Children.Count)
+                    canvas.Children.Add(new Polyline { Stroke = accessibility.HighContrast ? label.Foreground : Accent,
+                        StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round });
+                segment = (Polyline)canvas.Children[series++];
+                next = 0;
+            }
             var x = width * Math.Clamp(1 - (now - point.Time).TotalSeconds / span, 0, 1);
             var y = 2 + (height - 4) * (1 - Math.Clamp(value / max, 0, 1));
-            var coordinate = new Point(x, y);
-            if (segment == null || point.Time - previous > timer.Interval.Add(TimeSpan.FromSeconds(1.5)))
-            {
-                segment = new PathFigure { StartPoint = coordinate };
-                lines.Figures.Add(segment);
-            }
-            else segment.Segments.Add(new LineSegment { Point = coordinate });
+            if (next == segment.Points.Count) segment.Points.Add(new Point(x, y));
+            else segment.Points[next] = new Point(x, y);
+            next++;
             previous = point.Time;
         }
-        var accent = accessibility.HighContrast ? label.Foreground :
-            new SolidColorBrush(uiSettings.GetColorValue(UIColorType.Accent));
-        canvas.Children.Add(new Line { X1 = 0, X2 = width, Y1 = height - 1, Y2 = height - 1,
-            Stroke = label.Foreground, StrokeThickness = 1, Opacity = 0.25 });
-        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = lines, Stroke = accent, StrokeThickness = 2 });
+        EndSegment();
+        while (canvas.Children.Count > series) canvas.Children.RemoveAt(canvas.Children.Count - 1);
         label.Text = values.Length == 0 ? $"最近 {span} 秒 · —" :
             $"最近 {span} 秒 · {values.Min():0.#}{unit} – {values.Max():0.#}{unit}";
     }
