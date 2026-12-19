@@ -46,14 +46,15 @@ public sealed class FollowService : IAsyncDisposable
                         if (sample.PState is { } pstate)
                         {
                             var bank = DeviceSession.OutputBank(pstate);
-                            if (bank != sentBank && !token.IsCancellationRequested) session.RequestBank(bank);
+                            if (token.IsCancellationRequested) break;
+                            if (bank != sentBank) session.RequestBank(bank);
                             sentBank = bank;
                             bankSent = bank;
-                            output = bank == 0 ? "已请求待机输出" : "已请求负载输出";
+                            output = bank == 0 ? "待机输出" : "负载输出";
                         }
                         else { output = "P-State 暂不可用"; sentBank = null; }
                     }
-                    catch (Exception ex) { output = ex.Message; sentBank = null; }
+                    catch (Exception ex) { output = ex.Message; sentBank = null; bankSent = -1; }
                 }
                 if (audio && !conflict && !session.Identity.Demo && now >= audioRetry)
                 {

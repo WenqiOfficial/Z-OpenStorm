@@ -39,11 +39,11 @@ public sealed class DeviceTests
         CollectionAssert.AreEqual(Convert.FromHexString("01000000010000FFE4BD3250000000000000000000000000000000000000"), frame);
     }
     [TestMethod]
-    public void ReadbackIgnoresOnlySelectorAndReadOnlyTrailer()
+    public void ReadbackIgnoresLiveOutputAndReadOnlyTrailer()
     {
         var original = device.ReadZone(Logo);
         var data = Convert.FromHexString(original.Raw);
-        data[2] = 0xA5; data[30] = 0xD3; data[31] = 0x41;
+        data[2] = 0xA5; data[3] = 0x42; data[30] = 0xD3; data[31] = 0x41;
         Assert.IsTrue(original.Matches(new(Logo, Convert.ToHexString(data))));
         data[19] = 0xFF;
         Assert.IsFalse(original.Matches(new(Logo, Convert.ToHexString(data))));
@@ -244,6 +244,7 @@ public sealed class DeviceTests
     {
         var session = Session();
         var before = session.ReadRecords();
+        Assert.AreEqual((byte)1, ZoneRecord.SelectedBank(before));
         session.RequestBank(DeviceSession.OutputBank(8));
         Assert.AreEqual((byte)0, device.RequestedBank);
         foreach (int p in Enumerable.Range(0, 16).Where(p => p != 8)) Assert.AreEqual((byte)1, DeviceSession.OutputBank(p));
@@ -251,7 +252,12 @@ public sealed class DeviceTests
         Assert.IsTrue(session.TrySendEnvelope(83));
         Assert.AreEqual((byte)83, device.Envelope);
         Assert.IsFalse(session.CanUndo);
-        CollectionAssert.AreEqual(before, session.ReadRecords());
+        var after = session.ReadRecords();
+        Assert.AreEqual((byte)0, ZoneRecord.SelectedBank(after));
+        Assert.IsTrue(after.All(record => record.AudioLevel == 83));
+        Assert.IsTrue(before.Zip(after).All(pair => pair.First.Matches(pair.Second)));
+        after[0] = before[0];
+        Assert.IsNull(ZoneRecord.SelectedBank(after));
     }
     [DataTestMethod]
     [DataRow(double.NaN, 0)]

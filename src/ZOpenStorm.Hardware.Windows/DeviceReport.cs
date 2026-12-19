@@ -10,6 +10,8 @@ public sealed record DeviceReport(int Schema, DateTimeOffset Captured, string Ap
 {
     public TuningRange[] Tuning { get; init; } = [];
     public FanLimits? FanLimits { get; init; }
+    public byte? OutputBank => ZoneRecord.SelectedBank(Records);
+    public byte? AudioLevel => Records.LastOrDefault()?.AudioLevel;
     public static DeviceReport Read(DeviceSession session, IEnumerable<string> discoveryIssues)
     {
         var issues = discoveryIssues.ToList();

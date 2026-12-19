@@ -46,9 +46,17 @@ public sealed record ZoneRecord
             throw new InvalidDataException($"灯光记录 {key.Bank}/{key.Zone} 无效。");
         Key = key;
         Raw = Convert.ToHexString(bytes);
+        OutputBank = bytes[2];
+        AudioLevel = bytes[3];
     }
     public ZoneKey Key { get; }
     public string Raw { get; }
+    // N515C-1007 echoes the live A2/A3 registers in every A0 F0 response.
+    [JsonIgnore] public byte OutputBank { get; }
+    [JsonIgnore] public byte AudioLevel { get; }
+    public static byte? SelectedBank(IReadOnlyList<ZoneRecord> records) =>
+        records.Count == ZoneKey.All.Count && records[0].OutputBank <= 1 &&
+        records.All(record => record.OutputBank == records[0].OutputBank) ? records[0].OutputBank : null;
     [JsonIgnore] public bool Power => Raw.StartsWith("01", StringComparison.Ordinal);
     [JsonIgnore] public ZoneStyle Style
     {
@@ -66,20 +74,25 @@ public sealed record ZoneRecord
         var bytes = Convert.FromHexString(Raw);
         bytes[6] = style.Brightness == 0 ? (byte)0 : style.Mode;
         (style.Brightness == 0 ? new byte[] { 1, 1, 1 } : Convert.FromHexString(style.Color[1..])).CopyTo(bytes, 7);
-        bytes[10] = style.Speed;
+        bytes[10] = Math.Max((byte)1, style.Speed); // Firmware stores speed 0 as 1.
         bytes[11] = style.Brightness;
         bytes[12] = style.Direction;
         return new(Key, Convert.ToHexString(bytes));
     }
 
     public ZoneRecord WithPower(bool on) => new(Key, (on ? "01" : "00") + Raw[2..]);
+    internal ZoneRecord WithOutput(byte bank, byte level) => OutputBank == bank && AudioLevel == level
+        ? this : new(Key, $"{Raw[..4]}{bank:X2}{level:X2}{Raw[8..]}");
     public byte[] Frame()
     {
         var frame = Convert.FromHexString(Raw[..60]);
         frame[2] = 0; // The controller supplies its own profile selector on readback.
         return frame;
     }
-    public bool Matches(ZoneRecord other) => Key == other.Key && Frame().AsSpan().SequenceEqual(other.Frame());
+    // Compare bytes 0–1 and 4–29, excluding live output and the read-only trailer.
+    public bool Matches(ZoneRecord other) => Key == other.Key &&
+        Raw.AsSpan(0, 4).SequenceEqual(other.Raw.AsSpan(0, 4)) &&
+        Raw.AsSpan(8, 52).SequenceEqual(other.Raw.AsSpan(8, 52));
 }
 
 public class ReplayDevice : IStormDevice
@@ -101,7 +114,11 @@ public class ReplayDevice : IStormDevice
         Performance = new((uint)(28 + 13 * Math.Sin(Environment.TickCount64 / 3100d)),
             1_480_000_000, 11UL * 1024 * 1024 * 1024, 1815, 7000, 80.3)
     };
-    public virtual ZoneRecord ReadZone(ZoneKey key) => records[key];
+    public virtual ZoneRecord ReadZone(ZoneKey key)
+    {
+        var record = records[key];
+        return record.WithOutput(RequestedBank ?? record.OutputBank, Envelope ?? record.AudioLevel);
+    }
     public virtual void WriteZone(ZoneRecord record) => records[record.Key] = record;
     public virtual void SetPower(bool enabled)
     {

@@ -188,7 +188,8 @@ public sealed class DeviceSession(IStormDevice device, LocalStore store)
         if (!gate && (writeZones.Length > 0 || finalGate)) { device.SetPower(true); gate = true; }
         foreach (var record in writeZones)
         {
-            var frame = record.WithPower(true);
+            // A0 writes also set A3. Undo and restore must not replay a historical audio sample.
+            var frame = record.WithPower(true).WithOutput(current[^1].OutputBank, current[^1].AudioLevel);
             device.WriteZone(frame);
             if (!frame.Matches(device.ReadZone(frame.Key))) throw new IOException($"灯区 {frame.Key.Bank}/{frame.Key.Zone} 回读不符，可撤销。");
         }
@@ -202,6 +203,8 @@ public sealed class DeviceSession(IStormDevice device, LocalStore store)
         RequireLighting();
         if (bank > 1) throw new ArgumentOutOfRangeException(nameof(bank));
         device.RequestBank(bank);
+        var actual = device.ReadZone(new(0, 0)).OutputBank;
+        if (actual != bank) throw new IOException($"灯光输出切换未确认（请求 {bank}，回读 {actual}）。");
         return true;
     });
     public bool TrySendEnvelope(byte level)
