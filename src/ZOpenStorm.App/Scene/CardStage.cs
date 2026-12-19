@@ -9,7 +9,7 @@ using ZOpenStorm.Hardware.Windows;
 
 namespace ZOpenStorm.App.Scene;
 
-internal enum View { Home, Logo, Rings, Performance, Profiles, Settings }
+internal enum View { Home, Side, Rings, Rear, Performance, Profiles, Settings }
 
 internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : IDisposable
 {
@@ -25,12 +25,13 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
     [StructLayout(LayoutKind.Sequential)]
     private struct Frame
     {
-        public Vector4 Pose, Viewport, Accent, Logo, Ring, Telemetry, Output, Effects;
+        public Vector4 Pose, Viewport, Accent, Side, Ring, Telemetry, Output, Effects, Rear, Extra;
     }
     private nint handle;
     private Frame frame;
     private Vector4 startPose, targetPose;
-    private float startSplit, targetSplit, phase, speed1, speed2, load;
+    private float startSplit, targetSplit, phase, load;
+    private Vector3 rotorSpeeds;
     private long lastFrame, transition;
     private bool playing, motion, suspended, dirty;
     private View? view;
@@ -71,11 +72,11 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
             targetSplit = next == View.Performance ? 1 : 0;
             targetPose = next switch
             {
-                View.Logo => new(1.33f, .14f, -.08f, 12.1f),
-                View.Rings => new(2.66f, -.31f, -.085f, 11.2f),
-                View.Performance => new(.49f, 1.05f, -.08f, 7.15f),
+                View.Side => new(1.18f, .14f, -.08f, 12.1f),
+                View.Rings => new(.13f, -.15f, -.04f, 11.9f),
+                View.Rear or View.Settings => new(2.72f, -.28f, -.085f, 11.2f),
+                View.Performance => new(.42f, 1.10f, -.06f, 8.45f),
                 View.Profiles => new(.72f, -.46f, -.14f, 10.1f),
-                View.Settings => new(.51f, .46f, .08f, 8.6f),
                 _ => new(.46f, .44f, .095f, 11.25f)
             };
             if (view == null) transition = 0;
@@ -84,26 +85,36 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         Invalidate();
     }
 
-    public void SetLights(ZoneStyle? logo, ZoneStyle? rings, FollowService? follow)
+    public void SetLights(ZoneStyle? side, ZoneStyle? rings, ZoneStyle? rear, FollowService? follow)
     {
         static Vector4 Color(ZoneStyle? style)
         {
-            if (style == null) return default;
+            if (style == null || style.Brightness == 0) return default;
             var rgb = Convert.FromHexString(style.Color[1..]);
             return new(new Vector3(rgb[0], rgb[1], rgb[2]) * (style.Brightness / 25500f), style.Mode);
         }
-        frame.Logo = Color(logo);
+        frame.Side = Color(side);
         frame.Ring = Color(rings);
-        frame.Effects = new(logo?.Speed ?? 0, logo?.Direction ?? 0, rings?.Speed ?? 0, rings?.Direction ?? 0);
+        frame.Rear = Color(rear);
+        frame.Effects = new(side?.Speed ?? 0, side?.Direction ?? 0, rings?.Speed ?? 0, rings?.Direction ?? 0);
+        frame.Extra.X = rear?.Speed ?? 0;
+        frame.Extra.Y = rear?.Direction ?? 0;
         follower = follow;
         Invalidate();
     }
 
     public void Sample(Telemetry reading)
     {
-        // Slow the visual rotation to avoid aliasing eleven blades at desktop refresh rates.
-        speed1 = Math.Min(reading.Fan(1)?.Rpm ?? 0, 5000) * .002f;
-        speed2 = Math.Min(reading.Fan(2)?.Rpm ?? 0, 5000) * .002f;
+        // NVAPI returns sorted channels, with IDs that can start at 0 or 1.
+        var fans = reading.Fans;
+        float Speed(int index) => Math.Min(fans[index].Rpm, 5000) * .002f;
+        rotorSpeeds = fans.Count switch
+        {
+            0 => Vector3.Zero,
+            1 => new Vector3(Speed(0)),
+            2 => new(Speed(0), Speed(1), Speed(0)),
+            _ => new(Speed(0), Speed(1), Speed(2))
+        };
         load = Math.Clamp((reading.Performance?.CoreMhz ?? 0)/2100f, 0, 1);
         frame.Telemetry.Z = Math.Clamp(((reading.Celsius ?? 0)-45)/45f, 0, 1);
         frame.Telemetry.W = Math.Clamp((float)(reading.Performance?.PowerWatts ?? 0)/300f, 0, 1);
@@ -125,7 +136,9 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         float dt = (float)Stopwatch.GetElapsedTime(lastFrame, now).TotalSeconds;
         float elapsed = transition == 0 ? 1 : (float)Stopwatch.GetElapsedTime(transition, now).TotalSeconds;
         bool moving = motion && elapsed < .58f;
-        bool live = motion && view != View.Settings && (speed1 > 0 || speed2 > 0 || frame.Logo.W > 0 || frame.Ring.W > 0);
+        bool rearView = view is View.Rear or View.Settings;
+        bool live = motion && (frame.Side.W > 0 || (rearView ? frame.Rear.W > 0 :
+            rotorSpeeds != Vector3.Zero || frame.Ring.W > 0));
         if (!dirty && dt < (moving ? .014f : .031f)) return;
         dt = Math.Min(dt, .075f);
         lastFrame = now;
@@ -146,8 +159,9 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
             if (live)
             {
                 phase = (phase + dt) % 3600;
-                frame.Telemetry.X = (frame.Telemetry.X - dt*speed1) % MathF.Tau;
-                frame.Telemetry.Y = (frame.Telemetry.Y - dt*speed2) % MathF.Tau;
+                frame.Telemetry.X = (frame.Telemetry.X - dt*rotorSpeeds.X) % MathF.Tau;
+                frame.Telemetry.Y = (frame.Telemetry.Y - dt*rotorSpeeds.Y) % MathF.Tau;
+                frame.Extra.Z = (frame.Extra.Z - dt*rotorSpeeds.Z) % MathF.Tau;
             }
             if (motion && view == View.Home) frame.Pose.Y += .033f*MathF.Sin(phase*.49f);
             frame.Pose.W *= Math.Min(1, aspect * (frame.Viewport.Z == 0 ? .51f : .30f));

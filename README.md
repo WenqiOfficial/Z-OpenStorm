@@ -4,7 +4,9 @@
 
 [下载 Windows x64 预览版](https://github.com/WenqiOfficial/Z-OpenStorm/releases) · [硬件支持](docs/hardware.md) · [实测记录](docs/testing-status.md) · [贡献显卡模型](models/README.md)
 
-![RTX 2080 Ti 模型正面](models/front.png)
+![通用三风扇模型](models/front.png)
+
+所有已识别的显卡默认共用一张三风扇模型。侧面、风扇和背板按板卡支持的灯区显示，缺少映射的灯带保持熄灭。上图为灯效示例。
 
 ## 使用
 

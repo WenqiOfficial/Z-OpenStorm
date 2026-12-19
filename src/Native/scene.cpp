@@ -71,7 +71,7 @@ struct Scene
         D3D11_BUFFER_DESC mesh{ count * 60, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER };
         D3D11_SUBRESOURCE_DATA source{ data };
         check(device->CreateBuffer(&mesh, &source, &vertices));
-        D3D11_BUFFER_DESC frame{ 8 * 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER };
+        D3D11_BUFFER_DESC frame{ 10 * 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER };
         check(device->CreateBuffer(&frame, nullptr, &uniforms));
         D3D11_RASTERIZER_DESC state{};
         state.FillMode = D3D11_FILL_SOLID;

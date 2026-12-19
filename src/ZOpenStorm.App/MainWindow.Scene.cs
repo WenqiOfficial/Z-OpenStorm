@@ -48,14 +48,24 @@ public sealed partial class MainWindow
         if (session == null) return;
         string key = CardModel.BoardKey(session.Identity);
         var custom = Path.Combine(ModelFolder, key + ".glb");
-        RestoreModelButton.IsEnabled = File.Exists(custom);
-        var path = File.Exists(custom) ? custom : Path.Combine(AppContext.BaseDirectory, "Assets", "Models", key + ".glb");
-        if (!File.Exists(path)) return;
+        var hasCustom = File.Exists(custom);
+        RestoreModelButton.IsEnabled = hasCustom;
+        var standard = Path.Combine(AppContext.BaseDirectory, "Assets", "Models", "openstorm.glb");
         try
         {
-            var model = await Task.Run(() => CardModel.Load(path));
+            CardModel model;
+            try
+            {
+                model = await Task.Run(() => CardModel.Load(hasCustom ? custom : standard));
+                if (!model.Supports(key)) throw new InvalidDataException("模型与板卡编号不匹配。");
+            }
+            catch (Exception ex) when (hasCustom)
+            {
+                if (request != modelRequest || closed) return;
+                Warning($"已使用通用模型 · {ex.Message}");
+                model = await Task.Run(() => CardModel.Load(standard));
+            }
             if (request != modelRequest || closed || !AppWindow.IsVisible || background) return;
-            if (model.Board != key) throw new InvalidDataException("模型与板卡编号不匹配。");
             ModelPanel.Visibility = Visibility.Visible;
             StageText.Visibility = ShowWhen(Stage.ActualWidth >= 780);
             stage ??= new(ModelPanel, StageError);
@@ -83,20 +93,22 @@ public sealed partial class MainWindow
     {
         if (stage == null || closed) return;
         var page = Navigation.SelectedItem as NavigationViewItem;
-        var view = page == LightingNav ? (zone == 0 ? View.Logo : View.Rings) :
+        var layout = session?.Identity is { HasLighting: true } id ? BoardCatalog.Resolve(id)?.Lights : null;
+        var lightView = zone == layout?.Rear ? View.Rear : zone == layout?.Fans ? View.Rings : View.Side;
+        var view = page == LightingNav ? lightView :
             page == PerformanceNav ? View.Performance : page == ProfilesNav ? View.Profiles :
             page == HomeNav ? View.Home : View.Settings;
         stage.SetView(view, Motion, Red);
         var profile = page == ProfilesNav ? SelectedProfile : null;
         var bank = page == LightingNav || drafts.Count > 0 ? Key.Bank : follower?.Bank ?? outputBank ?? Key.Bank;
-        ZoneStyle? Lamp(byte index)
+        ZoneStyle? Lamp(byte? index)
         {
-            if (records.Length == 0 || !(profile?.Power ?? records[0].Power)) return null;
-            var key = new ZoneKey(bank, index);
+            if (index is not byte channel || records.Length != 6 || !(profile?.Power ?? records[0].Power)) return null;
+            var key = new ZoneKey(bank, channel);
             if (profile == null) return StyleFor(key);
             return profile.Zones.FirstOrDefault(item => item.Key == key)?.Style ?? records.Single(r => r.Key == key).Style;
         }
-        stage.SetLights(Lamp(0), Lamp(1), follower);
+        stage.SetLights(Lamp(layout?.Side), Lamp(layout?.Fans), Lamp(layout?.Rear), follower);
     }
 
     private void AnimatePage(FrameworkElement page)
@@ -144,7 +156,7 @@ public sealed partial class MainWindow
                     using var copy = File.Create(temp);
                     input.CopyTo(copy);
                 }
-                if (CardModel.Load(temp).Board != key) throw new InvalidDataException($"请选择板卡 {key} 的模型。");
+                if (!CardModel.Load(temp).Supports(key)) throw new InvalidDataException($"请选择通用模型或板卡 {key} 的模型。");
             });
             if (closed) return;
             File.Move(temp, Path.Combine(ModelFolder, key + ".glb"), true);

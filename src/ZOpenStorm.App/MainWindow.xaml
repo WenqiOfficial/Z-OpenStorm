@@ -325,7 +325,7 @@
                                 <StackPanel Spacing="10">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Button x:Name="ImportModelButton" Content="导入 3D 模型…" Click="ImportModel"/>
-                                        <Button x:Name="RestoreModelButton" Content="恢复内置模型" Click="RestoreModel" IsEnabled="False"/>
+                                        <Button x:Name="RestoreModelButton" Content="恢复通用模型" Click="RestoreModel" IsEnabled="False"/>
                                     </StackPanel>
                                     <TextBlock x:Name="DeviceDetail" IsTextSelectionEnabled="True" TextWrapping="Wrap" LineHeight="24"/>
                                     <Button x:Name="DetectButton" Content="重新检测" Click="RefreshDevices"/>

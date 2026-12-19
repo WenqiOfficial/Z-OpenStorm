@@ -13,7 +13,9 @@ public sealed record DeviceIdentity(string Name, uint PciId, uint SubsystemId, u
     public string Key => $"{(Demo ? "demo" : "gpu")}-{PciId:X8}-{SubsystemId:X8}-{Bus}-{Slot}-{Bios}-{Controller}";
 }
 
-public sealed record BoardDefinition(string Controller, int FanChannels)
+public sealed record LightLayout(byte? Side, byte? Fans, byte? Rear);
+
+public sealed record BoardDefinition(string Controller, int FanChannels, LightLayout Lights)
 {
     public bool Matches(DeviceIdentity device) =>
         device.Controller == Controller && device.Bus.HasValue && device.Slot.HasValue;
@@ -21,7 +23,8 @@ public sealed record BoardDefinition(string Controller, int FanChannels)
 
 public static class BoardCatalog
 {
-    public static readonly BoardDefinition SupremePlus = new("N515C-1007", 2);
+    public static readonly BoardDefinition SupremePlus = new("N515C-1007", 2,
+        new(Side: 0, Fans: 1, Rear: null));
     public static BoardDefinition? Resolve(DeviceIdentity device) => (device.PciId, device.SubsystemId) switch
     {
         (0x1E0710DE, 0x251319DA) => SupremePlus,

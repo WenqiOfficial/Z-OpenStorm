@@ -10,6 +10,9 @@ internal readonly record struct Vertex(Vector3 Position, Vector3 Normal, Vector3
 
 internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
 {
+    public const string Universal = "universal";
+    public bool Supports(string board) => Board == Universal || Board == board;
+
     public static string BoardKey(DeviceIdentity id) =>
         $"{id.PciId & 65535:X4}-{id.PciId >> 16:X4}-{id.SubsystemId & 65535:X4}-{id.SubsystemId >> 16:X4}";
 
@@ -36,7 +39,7 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
         var mapping = asset.GetProperty("extras").GetProperty("openStorm");
         var board = mapping.GetProperty("board").GetString();
         if (mapping.GetProperty("version").GetInt32() != 1 || board == null ||
-            !System.Text.RegularExpressions.Regex.IsMatch(board, @"\A[0-9A-F]{4}(-[0-9A-F]{4}){3}\z"))
+            (board != Universal && !System.Text.RegularExpressions.Regex.IsMatch(board, @"\A[0-9A-F]{4}(-[0-9A-F]{4}){3}\z")))
             throw Invalid();
         var nodes = root.GetProperty("nodes");
         var meshes = root.GetProperty("meshes");
@@ -118,10 +121,10 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
         return new(board, vertices, cursor);
     }
 
-    // Material splits share a single light path or die centre across the entire node.
+    // Material splits share the same light path across the entire node.
     private static void MapNode(Span<Vertex> vertices)
     {
-        if (vertices.IsEmpty || vertices[0].Part.W is not (3 or 4 or 5 or 7)) return;
+        if (vertices.IsEmpty || vertices[0].Part.W is not (3 or 4 or 7 or 8)) return;
         Vector3 min = vertices[0].Position, max = min;
         foreach (ref readonly var vertex in vertices)
         {
@@ -130,7 +133,7 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
         }
         Vector4 part = vertices[0].Part;
         var centre = (min + max) * .5f;
-        if (part.W is 3 or 7)
+        if (part.W != 4)
         {
             part.X = min.X;
             part.Y = 1 / Math.Max(.0001f, max.X - min.X);
@@ -145,18 +148,25 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
 
     private static Vector4 Part(string name, Vector3 origin)
     {
-        var (spread, role) = name.Split('.')[0] switch
+        const float rear = -.064f, board = -.031f, cover = .064f;
+        var tokens = name.Split('.');
+        var (spread, role) = tokens[0] switch
         {
-            "backplate" => (-.078f, 0),
-            "pcb" => (-.043f, 0),
-            "die" => (-.017f, 5),
-            "cooler" => (.012f, 6),
-            "shroud" => (.049f, 0),
-            "bezel" => (.049f, 7),
-            "logo" => (.049f, 3),
-            "ring" => (-.078f, 4),
-            "rotor" => (origin.Z > 0 ? .086f : -.095f,
-                name.StartsWith("rotor.2.", StringComparison.Ordinal) ? 2 : 1),
+            "backplate" => (rear, 0),
+            "rear" => (rear, 8),
+            "pcb" => (board, 0),
+            "die" => (board, 5),
+            "cooler" => (.024f, 6),
+            "shroud" => (cover, 0),
+            "bezel" => (cover, 7),
+            "side" or "logo" => (cover, 3),
+            "ring" => (origin.Z < 0 ? rear : cover, 4),
+            "rotor" => (origin.Z < 0 ? rear : cover, tokens.ElementAtOrDefault(1) switch
+            {
+                "2" => 2,
+                "3" => 9,
+                _ => 1
+            }),
             _ => (0f, 0)
         };
         return new(origin.X, origin.Y, spread, role);

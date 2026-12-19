@@ -35,7 +35,7 @@
   <ItemGroup>
     <NativeSource Include="../Native/*;Assets/OpenStorm.ico" />
     <None Include="$(NativeOut)\StormScene.dll" Link="StormScene.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="../../models/*.glb" Link="Assets/Models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../models/openstorm.glb" Link="Assets/Models/openstorm.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildNative" BeforeTargets="PrepareForBuild" Inputs="@(NativeSource);$(MSBuildProjectFullPath)" Outputs="$(NativeOut)\Z-OpenStorm.exe;$(NativeOut)\StormScene.dll">
     <Exec Command="&quot;$(MSBuildProjectDirectory)\..\Native\build.cmd&quot; &quot;$(NativeOut)&quot; &quot;$(PkgMicrosoft_WindowsAppSDK_WinUI)\include&quot;" />

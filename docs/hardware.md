@@ -2,13 +2,15 @@
 
 ## 板卡支持
 
-| 板卡 | 监控与性能 | 灯光 | 3D |
-| --- | --- | --- | --- |
-| RTX 2080 Ti 至尊 Plus OC，19DA:2513 | 实测温度、双路 RPM、频率、功耗、显存及调节范围 | N515C-1007 双组记录、回读和撤销 | 内置模型 |
-| 其他 RTX 20、30、40、50 | 按 NVAPI、NVML 查询结果显示，待实卡确认 | 待逐型号适配 | 支持按 PCI 导入 |
-| 新型号和未来架构 | 运行时发现能力，待样卡验证 | 待确认控制器与协议 | 可按相同格式贡献模型 |
+| 板卡 | 监控与性能 | 灯光 |
+| --- | --- | --- |
+| RTX 2080 Ti 至尊 Plus OC，19DA:2513 | 实测温度、双路 RPM、频率、功耗、显存及调节范围 | N515C-1007 双组记录、回读和撤销 |
+| 其他 RTX 20、30、40、50 | 按 NVAPI、NVML 查询结果显示，待实卡确认 | 待逐型号适配 |
+| 新型号和未来架构 | 运行时发现能力，待样卡验证 | 待确认控制器与协议 |
 
 显卡型号只决定候选板卡。NVAPI 与 NVML 通过 PCI、子系统、总线、槽位匹配同一块卡。驱动返回可读范围后才提供对应调整项，写入仍受系统权限和驱动限制。
+
+显卡共用[三风扇模型](../models/README.md)。`BoardCatalog` 中的 `LightLayout` 为侧面、风扇圈和背板指定对应的硬件灯区。2080 Ti 的 Logo 映射到侧面，顶部风扇圈映射到正面三圈，背板灯带熄灭。硬件记录缺失或整卡关闭时，全部灯区熄灭。
 
 ## 功能进度
 
@@ -30,6 +32,6 @@
 1. 在 `ZOpenStorm.Core/Devices.cs` 的 `BoardCatalog` 里按 PCI 和子系统登记控制器及通道。新型号先用 Diagnostics 采集只读报告。
 2. 独立实现 `ILightingController`，在 Windows 后端按已知板卡选择。N515C 采用 0x92、A0 读写、A2 切组和 A3 包络，六条记录中每组仅开放前两条。其他 20 / 30 系存在 0x94、8 字节或 30 字节变体，40 / 50 系还存在 0x96 块命令和逐项命令。协议证据与实卡身份需要逐项对应。
 3. 复用 `DeviceSession` 的设备互斥、原始快照和变更日志。不同记录结构需要独立编解码器和恢复校验。性能调节由 `ITuningControl` 和 `IFanControl` 提供，单独探测能力。
-4. 更新[实测记录](testing-status.md)，按[模型约定](../models/README.md)提交可分发的几何资产。
+4. 在 `LightLayout` 登记已验证的灯区，其余填 `null`。更新[实测记录](testing-status.md)。
 
 驱动接口参考 [NVML 查询](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) 和 [NVML 控制](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceCommands.html)。

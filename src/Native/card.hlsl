@@ -3,11 +3,13 @@ cbuffer Scene : register(b0)
     float4 pose;        // pitch, yaw, roll, scale
     float4 viewport;    // aspect, separation, centre X, clock load
     float4 accent;
-    float4 logo;
+    float4 sideLight;
     float4 ring;
     float4 telemetry;   // rotor phases, temperature, power
     float4 outputState; // audio envelope, motion, time, exposure
-    float4 effects;     // logo speed & direction, ring speed & direction
+    float4 effects;     // side speed & direction, ring speed & direction
+    float4 rearLight;
+    float4 extra;       // rear speed & direction, third rotor phase
 };
 
 struct Vertex
@@ -59,25 +61,19 @@ Pixel model(Vertex v)
     Pixel p = (Pixel)0;
     p.group = v.part.w;
     float3 pos = v.position;
-    if (p.group == 1 || p.group == 2)
+    if (p.group == 1 || p.group == 2 || p.group == 9)
     {
-        float angle = p.group == 1 ? telemetry.x : telemetry.y;
+        float angle = p.group == 1 ? telemetry.x : p.group == 2 ? telemetry.y : extra.z;
         pos.xy = rotate(pos.xy - v.part.xy, angle) + v.part.xy;
         v.normal.xy = rotate(v.normal.xy, angle);
     }
     p.local = pos;
-    if (p.group == 3 || p.group == 7) p.uv.x = (pos.x - v.part.x) * v.part.y;
+    if (p.group == 3 || p.group == 7 || p.group == 8) p.uv.x = (pos.x - v.part.x) * v.part.y;
     if (p.group == 4) p.uv = pos.xy - v.part.xy;
     pos.z += v.part.z * viewport.y;
     pos = camera(pos);
     pos.x += v.part.z * viewport.y * .96;
-    if (p.group == 5) {
-        float2 chip = p.local.xy - v.part.xy;
-        float3 inset = float3(rotate(chip, -.24)*1.52, p.local.z) + float3(-.085,-.031,.162);
-        pos = lerp(pos, inset, viewport.y);
-    }
     p.normal = camera(v.normal);
-    if (p.group == 5) p.normal = lerp(p.normal, float3(rotate(v.normal.xy, -.24),v.normal.z), viewport.y);
     p.color = v.color;
     p.surface = v.surface;
     float w = 1 - pos.z * .78;
@@ -93,8 +89,8 @@ float3 studio(float2 uv)
     color += accent.rgb * (.115 + .085*viewport.w + .04*telemetry.w) * falloff;
     float2 grid = float2(v.x - .42*v.y, v.y)*6;
     float2 lines = abs(frac(grid)-.5) / max(fwidth(grid), .001);
-    color += smoothstep(0, .9, uv.x+.85)*(.012 * (1-saturate(min(lines.x,lines.y))) +
-             .06 * (1-saturate(max(lines.x,lines.y)*.45)));
+    color += smoothstep(0, .9, uv.x+.85)*(.006 * (1-saturate(min(lines.x,lines.y))) +
+             .035 * (1-saturate(max(lines.x,lines.y)*.45)));
     float d = length(v*float2(.56,1.65) + float2(0,1.22));
     color += accent.rgb * (.085*exp(-3*d*d));
     color *= 1 - .6*exp(-dot((v+float2(0,.77))*(v+float2(0,.77)),float2(.8,100)));
@@ -104,6 +100,7 @@ float3 studio(float2 uv)
 
 float3 emit(float4 lamp, float u, float2 settings)
 {
+    if (all(lamp.rgb == 0)) return float3(.12,.145,.17);
     if (outputState.y == 0 || lamp.a == 0) return .04 + lamp.rgb*1.35;
     float t = outputState.z * (.15 + settings.x*.012);
     float d = settings.y;
@@ -132,7 +129,8 @@ float3 emit(float4 lamp, float u, float2 settings)
 float4 shade(Pixel p) : SV_TARGET
 {
     if (p.group < 0) return float4(studio(p.uv), 1);
-    if (p.group == 3) return float4(emit(logo,saturate(p.uv.x),effects.xy),1);
+    if (p.group == 3) return float4(emit(sideLight,saturate(p.uv.x),effects.xy),1);
+    if (p.group == 8) return float4(emit(rearLight,saturate(p.uv.x),extra.xy),1);
     if (p.group == 4) {
         float u = atan2(p.uv.y, p.uv.x)/6.283+.5;
         return float4(emit(ring,u,effects.zw),1);
@@ -152,6 +150,6 @@ float4 shade(Pixel p) : SV_TARGET
     lit += (.025 + .15*metal)*sheen*float3(.78,.85,1);
     if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.035 + viewport.w*.165);
     if (p.group == 6) lit = lit*.72 + .09*telemetry.w*accent.rgb;
-    if (p.group == 7) lit += emit(logo, saturate(p.uv.x), effects.xy) * .095;
+    if (p.group == 7) lit += emit(sideLight, saturate(p.uv.x), effects.xy) * .095;
     return float4(lit*outputState.w,1);
 }
