@@ -49,6 +49,7 @@ public sealed class DeviceTests
         var custom = dim.SelectColor(LightPalette.Custom, "#00ff00");
         Assert.AreEqual((byte)100, custom.Brightness);
         Assert.AreEqual((byte)8, custom.SelectedColor);
+        Assert.AreEqual(dim.Mode, custom.Mode);
         Assert.AreEqual((byte)3, device.ReadZone(Ring).WithStyle(custom.SelectColor(3)).Frame()[13]);
         var full = (Warm with { Mode = 1 }).SelectColor(LightPalette.FullColor);
         var frame = device.ReadZone(Logo).WithStyle(full).Frame();

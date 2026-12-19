@@ -101,7 +101,7 @@ float3 studio(float2 uv)
 // N515C-1007 palette at 0x5F84, advanced by the controller's effect routines.
 static const float3 fullColor[7] = {
     float3(255,0,0), float3(255,50,0), float3(255,180,0), float3(0,255,0),
-    float3(0,255,255), float3(0,0,255), float3(255,0,100)
+    float3(0,255,255), float3(0,0,255), float3(255,255,0)
 };
 
 float3 emit(float4 lamp, float u, float2 settings)

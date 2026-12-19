@@ -66,8 +66,7 @@ public sealed record ZoneStyle(string Color, byte Brightness, byte Mode, byte Sp
         return this with
         {
             Color = rgb, ColorIndex = index,
-            Brightness = Brightness == 0 ? (byte)100 : Brightness,
-            Mode = Mode is 6 or 7 or 8 && index != LightPalette.FullColor ? (byte)0 : Mode
+            Brightness = Brightness == 0 ? (byte)100 : Brightness
         };
     }
 
