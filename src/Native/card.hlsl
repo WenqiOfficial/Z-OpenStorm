@@ -98,12 +98,24 @@ float3 studio(float2 uv)
     return color;
 }
 
+// N515C-1007 palette at 0x5F84, advanced by the controller's effect routines.
+static const float3 fullColor[7] = {
+    float3(255,0,0), float3(255,50,0), float3(255,180,0), float3(0,255,0),
+    float3(0,255,255), float3(0,0,255), float3(255,0,100)
+};
+
 float3 emit(float4 lamp, float u, float2 settings)
 {
+    float t = outputState.z * (.15 + settings.x*.012);
+    if (lamp.a >= 16)
+    {
+        lamp.a -= 16;
+        uint step = outputState.y == 0 ? min(6u, (uint)(saturate(u)*7)) : (uint)t % 7;
+        lamp.rgb *= fullColor[step] / 255.0;
+    }
     bool audio = lamp.a == 5 || lamp.a == 11;
     if (all(lamp.rgb == 0) || (audio && outputState.x == 0)) return float3(.12,.145,.17);
     if ((!audio && outputState.y == 0) || lamp.a == 0) return .04 + lamp.rgb*1.35;
-    float t = outputState.z * (.15 + settings.x*.012);
     float d = settings.y;
     if (d == 1 || (d == 2 && frac(t*.5) > .5)) u = 1-u;
     if (d == 3) u = abs(2*u-1);

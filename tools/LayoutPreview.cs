@@ -34,8 +34,13 @@ public sealed partial class MainWindow
                     new(TuningParameter.AcousticThreshold, 65, 88, 84)
                 ]
             };
-            var light = new ZoneStyle(Red ? "#FF172A" : "#34E2FD", 100, 0);
-            SetRecords(report.Records.Select(record => record.Key is { Bank: 1, Zone: < 2 } ? record.WithStyle(light) : record).ToArray());
+            var light = new ZoneStyle(Red ? "#FF172A" : "#34E2FD", 100, 0, ColorIndex: LightPalette.Custom);
+            SetRecords(report.Records.Select(record => record.Key switch
+            {
+                { Bank: 1, Zone: 1 } when name == "lighting" => record.WithStyle(light.SelectColor(LightPalette.FullColor)),
+                { Bank: 1, Zone: < 2 } => record.WithStyle(light),
+                _ => record
+            }).ToArray());
             ConfigurePerformance(report);
             CoolingMode.SelectedIndex = 2;
             var now = DateTimeOffset.UtcNow;

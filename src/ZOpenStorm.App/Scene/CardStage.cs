@@ -92,6 +92,8 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         static Vector4 Color(ZoneStyle? style)
         {
             if (style == null || style.Brightness == 0) return default;
+            // Bit 4 selects the N515C palette independently of the low four effect bits.
+            if (style.IsFullColor) return new(new Vector3(style.Brightness / 100f), style.Mode | 0x10);
             var rgb = Convert.FromHexString(style.Color[1..]);
             return new(new Vector3(rgb[0], rgb[1], rgb[2]) * (style.Brightness / 25500f), style.Mode);
         }
