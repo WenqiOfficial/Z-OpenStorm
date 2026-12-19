@@ -15,7 +15,6 @@ public sealed partial class MainWindow
 {
     private CardStage? stage;
     private int modelRequest;
-    private byte? outputBank;
     private bool Motion => uiSettings.AnimationsEnabled && !preferences.ReduceMotion && !accessibility.HighContrast;
     private string ModelFolder => Path.Combine(settingsRoot, "Models");
     private bool Red => preferences.Theme == 3;
@@ -163,9 +162,30 @@ public sealed partial class MainWindow
         stage?.Suspend(background || preferences.HideModel || PageScroll.VerticalOffset > Stage.ActualHeight + 12);
     }
 
+    private void UpdateLightingState()
+    {
+        if (records.Length == 0) return;
+        var active = ActiveBank;
+        string state = active switch { 0 => "输出 · 待机", 1 => "输出 · 负载", _ => "输出待确认" };
+        if (!records[0].Power) state = "整卡灯光已关闭";
+        else if (active.HasValue && records.Where(record => record.Key.Bank == active && record.Key.Zone < 2)
+            .All(record => record.Style.Brightness == 0)) state += " · 亮度 0%";
+        OutputState.Text = state;
+
+        var style = StyleFor(Key);
+        string preview = Key.Bank != active || drafts.Count > 0 ? "预览 · " : "";
+        HomeZone.Text = $"{preview}{(Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(Key)} · {EffectName(style.Mode)}";
+        string status = paused ? "后台任务已暂停" : follower?.Status ?? "";
+        if (!paused && !MusicSwitch.IsOn && style.Mode is 5 or 11)
+            status = (status.Length > 0 ? status + " · " : "") + $"{EffectName(style.Mode)} · 音乐跟随已关闭";
+        FollowStatus.Text = status;
+        FollowStatus.Visibility = ShowWhen(status.Length > 0);
+    }
+
     private void UpdateScene()
     {
         if (closed) return;
+        UpdateLightingState();
         UpdateSceneContext();
         if (stage == null || preferences.HideModel) return;
         var page = Navigation.SelectedItem as NavigationViewItem;
@@ -176,15 +196,16 @@ public sealed partial class MainWindow
             page == HomeNav ? View.Home : View.Settings;
         stage.SetView(view, Motion, Red);
         var profile = page == ProfilesNav ? SelectedProfile : null;
-        var bank = page == LightingNav || drafts.Count > 0 ? Key.Bank : follower?.Bank ?? outputBank ?? Key.Bank;
+        var bank = page == LightingNav || (page == HomeNav && drafts.Count > 0) ? Key.Bank : ActiveBank;
         ZoneStyle? Lamp(byte? index)
         {
-            if (index is not byte channel || records.Length != 6 || !(profile?.Power ?? records[0].Power)) return null;
-            var key = new ZoneKey(bank, channel);
-            if (profile == null) return StyleFor(key);
-            return profile.Zones.FirstOrDefault(item => item.Key == key)?.Style ?? records.Single(r => r.Key == key).Style;
+            if (index is not byte channel || bank is not byte selected || records.Length != 6 ||
+                !(profile?.Power ?? records[0].Power)) return null;
+            var key = new ZoneKey(selected, channel);
+            if (page == LightingNav || page == HomeNav) return StyleFor(key);
+            return profile?.Zones.FirstOrDefault(item => item.Key == key)?.Style ?? records.Single(r => r.Key == key).Style;
         }
-        stage.SetLights(Lamp(layout?.Side), Lamp(layout?.Fans), Lamp(layout?.Rear), follower);
+        stage.SetLights(Lamp(layout?.Side), Lamp(layout?.Fans), Lamp(layout?.Rear), follower, audioLevel);
     }
 
     private void AnimatePage(FrameworkElement page)

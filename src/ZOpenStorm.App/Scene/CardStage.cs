@@ -37,6 +37,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
     private bool playing, motion, suspended, dirty;
     private View? view;
     private FollowService? follower;
+    private byte audioLevel;
     private (int Width, int Height, float Scale) size;
 
     public void Attach(CardModel model)
@@ -86,7 +87,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         Invalidate();
     }
 
-    public void SetLights(ZoneStyle? side, ZoneStyle? rings, ZoneStyle? rear, FollowService? follow)
+    public void SetLights(ZoneStyle? side, ZoneStyle? rings, ZoneStyle? rear, FollowService? follow, byte level)
     {
         static Vector4 Color(ZoneStyle? style)
         {
@@ -101,6 +102,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         frame.Extra.X = rear?.Speed ?? 0;
         frame.Extra.Y = rear?.Direction ?? 0;
         follower = follow;
+        audioLevel = level;
         Invalidate();
     }
 
@@ -182,7 +184,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         }
         if (motion && view == View.Home) frame.Pose.Y += .033f*MathF.Sin(phase*.49f);
         frame.Pose.W *= Math.Min(1, aspect * (frame.Viewport.Z == 0 ? .51f : .30f));
-        float level = follower?.Level is byte envelope ? envelope / 100f : motion ? .67f+.33f*MathF.Cos(phase*3) : 1;
+        float level = Math.Clamp((follower?.Level ?? audioLevel) / 100f, 0, 1);
         frame.Output = new(level, motion ? 1 : 0, phase, view == View.Settings ? .72f : 1);
     }
 

@@ -30,7 +30,12 @@ public sealed partial class MainWindow : Window
     private bool writingRecords, closeAfterWrite;
     private CancellationTokenSource? readCancellation;
     private byte zone;
+    private byte? outputBank;
+    private byte audioLevel;
+    private byte? ActiveBank => LoadSwitch.IsOn ? follower?.Bank : outputBank;
     private ZoneKey Key => new((byte)Math.Max(0, BankBox.SelectedIndex), zone);
+    private bool CanApplyOutput => !LoadSwitch.IsOn &&
+        (drafts.Count == 0 || drafts.Keys.Any(key => key.Bank == Key.Bank));
 
     public MainWindow(bool demo)
     {
@@ -133,8 +138,7 @@ public sealed partial class MainWindow : Window
         var previous = session?.Identity.Key;
         session = null;
         reconnect = false;
-        outputBank = null;
-        records = [];
+        SetRecords([]);
         fanRows.Clear();
         TuningRows.Children.Clear();
         CoolingPanel.Visibility = TuningPanel.Visibility = Visibility.Collapsed;
@@ -161,7 +165,7 @@ public sealed partial class MainWindow : Window
         var report = await Task.Run(() => DeviceReport.Read(selected, [])).WaitAsync(readCancellation?.Token ?? default);
         if (closed) return;
         session = selected;
-        records = report.Records;
+        SetRecords(report.Records);
         if (previous != selected.Identity.Key || records.Length == 0) drafts.Clear();
         else foreach (var record in records)
             if (drafts.TryGetValue(record.Key, out var draft) && draft == record.Style) drafts.Remove(record.Key);
@@ -170,7 +174,16 @@ public sealed partial class MainWindow : Window
         for (uint channel = 1; channel <= channels; channel++) AddChannel(channel);
         ConfigurePerformance(report);
         DisplaySensors(report.Sensors);
-        if (records.Length > 0) PaintEditor();
+        if (records.Length > 0)
+        {
+            if (drafts.Count == 0 && outputBank is byte selectedBank)
+            {
+                syncing = true;
+                BankBox.SelectedIndex = selectedBank;
+                syncing = false;
+            }
+            PaintEditor();
+        }
         LoadProfiles();
         SetPresets(session.Store.Presets());
         await LoadScene();
@@ -229,16 +242,22 @@ public sealed partial class MainWindow : Window
         RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup;
         UndoButton.IsEnabled = lighting && !busy && session!.CanUndo;
         DiscardLightButton.IsEnabled = lighting && !busy && HasLightingDraft;
-        ApplyButton.IsEnabled = lighting && !busy && records[0].Power && drafts.Count > 0 &&
+        bool ready = lighting && !busy && records[0].Power &&
             ParseColor(HexBox.Text) != null && ModeBox.SelectedIndex >= 0;
-        HomeApplyButton.IsEnabled = ApplyButton.IsEnabled;
+        bool switchBank = lighting && CanApplyOutput && outputBank != Key.Bank;
+        string action = "应用";
+        if (switchBank) action = drafts.Count == 0 ? "输出此方案" : "应用并输出";
+        else if (LoadSwitch.IsOn || (drafts.Count > 0 && !drafts.Keys.Any(key => key.Bank == ActiveBank)))
+            action = "保存灯效";
+        ApplyButton.Content = HomeApplyButton.Content = action;
+        ApplyButton.IsEnabled = HomeApplyButton.IsEnabled = ready && (drafts.Count > 0 || switchBank);
+        SaveLightsButton.IsEnabled = ready && drafts.Count > 0;
         HomeLightControls.IsEnabled = !busy;
         HomeLightControls.Visibility = ShowWhen(lighting);
         HomeLightingUnavailable.Visibility = ShowWhen(!lighting);
         NoGpuButton.Visibility = ShowWhen(session == null);
         NoGpuButton.IsEnabled = !busy;
-        OutputButton.IsEnabled = lighting && !busy && !LoadSwitch.IsOn;
-        OutputIdleButton.IsEnabled = OutputLoadButton.IsEnabled = OutputButton.IsEnabled;
+        OutputIdleButton.IsEnabled = OutputLoadButton.IsEnabled = lighting && !busy && !LoadSwitch.IsOn;
         LoadSwitch.IsEnabled = MusicSwitch.IsEnabled = lighting && !busy && !paused;
         TrayButton.IsEnabled = follower != null;
         LightingNav.IsEnabled = LightingShortcut.IsEnabled = lighting;
@@ -265,6 +284,7 @@ public sealed partial class MainWindow : Window
         ArrangeScene();
         PageScroll.ChangeView(null, 0, null, true);
         if (syncing) return;
+        if (item == HomeNav) SelectActiveBank();
         AnimatePage(args.IsSettingsSelected ? DevicePage : item == LightingNav ? LightingPage :
             item == PerformanceNav ? FansPage : item == ProfilesNav ? ProfilesPage : HomePage);
         UpdateScene();
@@ -286,6 +306,17 @@ public sealed partial class MainWindow : Window
             }
             await BindDevice();
         }, cancellable: true);
+    }
+    private void SetRecords(ZoneRecord[] updated)
+    {
+        records = updated;
+        outputBank = ZoneRecord.SelectedBank(updated);
+        audioLevel = updated.LastOrDefault()?.AudioLevel ?? 0;
+    }
+    private void SelectActiveBank()
+    {
+        if (records.Length > 0 && !HasLightingDraft && ActiveBank is byte bank && BankBox.SelectedIndex != bank)
+            BankBox.SelectedIndex = bank;
     }
     private void SelectBank(object sender, SelectionChangedEventArgs args)
     {
@@ -343,7 +374,6 @@ public sealed partial class MainWindow : Window
         RingColor.Background = new SolidColorBrush(Lamp(1));
         AutomationProperties.SetName(LogoButton, LogoLabel.Text);
         AutomationProperties.SetName(RingButton, RingLabel.Text);
-        HomeZone.Text = $"{(Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(Key)} · {EffectName(style.Mode)}";
         HomeBrightness.Value = Math.Min(100, (int)style.Brightness);
         HomeSwatch.Background = Swatch.Background;
         HomePicker.Color = Picker.Color;
@@ -360,7 +390,7 @@ public sealed partial class MainWindow : Window
         var color = ParseColor(HexBox.Text);
         if (color == null || ModeBox.SelectedIndex < 0)
         {
-            ApplyButton.IsEnabled = HomeApplyButton.IsEnabled = false;
+            ApplyButton.IsEnabled = HomeApplyButton.IsEnabled = SaveLightsButton.IsEnabled = false;
             DiscardLightButton.IsEnabled = true;
             Status.Text = color == null ? "请输入 #RRGGBB 颜色值" : "请选择灯效";
             return;
@@ -374,7 +404,8 @@ public sealed partial class MainWindow : Window
         Swatch.Background = new SolidColorBrush(color.Value);
         PaintLightSwatches(style);
         syncing = false;
-        Status.Text = drafts.Count > 0 ? $"待应用 · {drafts.Count} 个灯区" : "";
+        Status.Text = style.Brightness == 0 && drafts.ContainsKey(Key) ? "亮度为 0%，此灯区将熄灭" :
+            drafts.Count > 0 ? $"待应用 · {drafts.Count} 个灯区" : "";
         EnableControls();
     }
     private void EditHex(object sender, TextChangedEventArgs args) => EditDraft();
@@ -402,13 +433,13 @@ public sealed partial class MainWindow : Window
         try
         {
             var updated = await Task.Run(operation);
-            if (editLighting) records = updated;
+            if (editLighting) SetRecords(updated);
         }
         catch
         {
             if (!editLighting) throw;
-            try { records = await Task.Run(session.ReadRecords); }
-            catch { records = []; reconnect = true; }
+            try { SetRecords(await Task.Run(session.ReadRecords)); }
+            catch { SetRecords([]); reconnect = true; }
             if (!closed && records.Length > 0) PaintEditor();
             throw;
         }
@@ -422,7 +453,14 @@ public sealed partial class MainWindow : Window
     private async void Apply(object sender, RoutedEventArgs args)
     {
         var pending = new Dictionary<ZoneKey, ZoneStyle>(drafts);
-        await Work(() => UpdateRecords(() => session!.Apply(pending), "灯光已保存"));
+        byte bank = Key.Bank;
+        bool applyOutput = sender is Button button && (button == ApplyButton || button == HomeApplyButton) && CanApplyOutput;
+        await Work(async () =>
+        {
+            if (pending.Count > 0)
+                await UpdateRecords(() => session!.Apply(pending), "灯光已保存");
+            if (applyOutput && outputBank != bank && !closed && !closeAfterWrite) await SwitchOutput(bank);
+        });
     }
     private async void Undo(object sender, RoutedEventArgs args) =>
         await Work(() => UpdateRecords(session!.Undo, "已撤销"));
@@ -460,29 +498,42 @@ public sealed partial class MainWindow : Window
         SetPresets(session.Store.Presets());
         Status.Text = "预设已保存";
     });
-    private async void SelectOutput(object sender, RoutedEventArgs args) => await Work(async () =>
+    private async void SelectOutput(object sender, RoutedEventArgs args) =>
+        await Work(() => SwitchOutput((Button)sender == OutputIdleButton ? (byte)0 : (byte)1));
+
+    private async Task SwitchOutput(byte bank)
     {
-        byte bank = sender is Button { Tag: string tag } ? byte.Parse(tag) : Key.Bank;
-        await Task.Run(() => session!.RequestBank(bank));
-        outputBank = bank;
-        UpdateScene();
-        Status.Text = bank == 0 ? "已请求输出待机方案" : "已请求输出负载方案";
-    });
+        writingRecords = true;
+        outputBank = null;
+        try
+        {
+            await Task.Run(() => session!.RequestBank(bank));
+            outputBank = bank;
+            SelectActiveBank();
+            Status.Text = bank == 0 ? "已切换到待机方案" : "已切换到负载方案";
+        }
+        finally
+        {
+            writingRecords = false;
+            UpdateScene();
+        }
+    }
     private async Task StopFollowing()
     {
         await ReleaseFollower();
         if (closed) return;
         syncing = true;
         LoadSwitch.IsOn = MusicSwitch.IsOn = false;
-        FollowStatus.Text = "";
         syncing = false;
+        UpdateScene();
     }
     private async Task ReleaseFollower()
     {
         var previous = follower;
-        outputBank = previous?.Bank ?? outputBank;
         follower = null;
         if (previous != null) await previous.DisposeAsync();
+        outputBank = previous?.Bank ?? outputBank;
+        audioLevel = previous?.Level ?? audioLevel;
         UpdateScene();
     }
     private void StartFollowing(bool load, bool audio)
@@ -504,7 +555,7 @@ public sealed partial class MainWindow : Window
             if (closed) return;
             if (!paused && (LoadSwitch.IsOn || MusicSwitch.IsOn))
                 StartFollowing(LoadSwitch.IsOn, MusicSwitch.IsOn);
-            FollowStatus.Text = follower == null ? "" : "正在跟随";
+            if (HomePage.Visibility == Visibility.Visible) SelectActiveBank();
         });
     }
     private void HideToTray(object sender, RoutedEventArgs args) => TryHideToTray();
@@ -631,8 +682,11 @@ public sealed partial class MainWindow : Window
         finally { polling = false; }
         if (!closed)
         {
-            if (follower != null) UpdateScene();
-            FollowStatus.Text = paused ? "后台任务已暂停" : follower?.Status ?? "";
+            if (follower != null)
+            {
+                if (!busy && HomePage.Visibility == Visibility.Visible) SelectActiveBank();
+                UpdateScene();
+            }
             await CheckAutomaticProfile();
         }
     }

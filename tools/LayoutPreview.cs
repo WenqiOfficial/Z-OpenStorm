@@ -35,7 +35,7 @@ public sealed partial class MainWindow
                 ]
             };
             var light = new ZoneStyle(Red ? "#FF172A" : "#34E2FD", 100, 0);
-            records = report.Records.Select(record => record.Key is { Bank: 1, Zone: < 2 } ? record.WithStyle(light) : record).ToArray();
+            SetRecords(report.Records.Select(record => record.Key is { Bank: 1, Zone: < 2 } ? record.WithStyle(light) : record).ToArray());
             ConfigurePerformance(report);
             CoolingMode.SelectedIndex = 2;
             var now = DateTimeOffset.UtcNow;

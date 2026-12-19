@@ -243,7 +243,7 @@ public sealed partial class MainWindow
         if (profiles.Automatic && saved.HasControls &&
             !await Confirm("允许程序规则应用这些设置？", string.Join('\n', ControlDetails(saved)), "保存")) return;
         PersistProfiles(profiles with { Profiles = [.. profiles.Profiles, saved], DefaultId = profiles.DefaultId ?? saved.Id });
-        if (captureLighting) { records = actual; PaintEditor(); }
+        if (captureLighting) { SetRecords(actual); PaintEditor(); }
         if (captureTuning && !HasTuningDraft) ShowTuning(ranges);
         if (schedules != null) { currentCooling = schedules; DisplayCooling(); }
         activeProfile = saved.Id;
@@ -413,6 +413,7 @@ public sealed partial class MainWindow
         {
             BackgroundButton.Content = paused ? "恢复后台任务" : "暂停后台任务";
             UpdateProfileState();
+            UpdateScene();
         }
     }
 

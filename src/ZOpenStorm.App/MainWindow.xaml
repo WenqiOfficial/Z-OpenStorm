@@ -152,6 +152,7 @@
                                             <ComboBox x:Name="BankBox" HorizontalAlignment="Stretch" AutomationProperties.Name="编辑方案" SelectionChanged="SelectBank" SelectedIndex="1">
                                                 <ComboBoxItem Content="待机方案"/><ComboBoxItem Content="负载方案"/>
                                             </ComboBox>
+                                            <TextBlock x:Name="OutputState" Foreground="{StaticResource StormAccent}" TextWrapping="Wrap"/>
                                             <RadioButtons x:Name="ZoneChoices" SelectedIndex="0" SelectionChanged="SelectZone" AutomationProperties.Name="灯区">
                                                 <RadioButton x:Name="LogoButton" MinHeight="40"><StackPanel Orientation="Horizontal" Spacing="8"><Border x:Name="LogoColor" Width="14" Height="14" CornerRadius="3"/><TextBlock x:Name="LogoLabel" Text="Logo"/></StackPanel></RadioButton>
                                                 <RadioButton x:Name="RingButton" MinHeight="40"><StackPanel Orientation="Horizontal" Spacing="8"><Border x:Name="RingColor" Width="14" Height="14" CornerRadius="3"/><TextBlock x:Name="RingLabel" Text="顶部风扇圈"/></StackPanel></RadioButton>
@@ -180,7 +181,7 @@
                                             </Grid>
                                             <Grid x:Name="AnimationControls" ColumnSpacing="16">
                                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <Slider x:Name="EffectSpeed" Header="速度" Foreground="{StaticResource StormAccent}" Minimum="0" Maximum="100" StepFrequency="1" ValueChanged="EditBrightness"/>
+                                                <Slider x:Name="EffectSpeed" Header="速度" Foreground="{StaticResource StormAccent}" Minimum="1" Maximum="100" StepFrequency="1" ValueChanged="EditBrightness"/>
                                                 <ComboBox Grid.Column="1" x:Name="DirectionBox" Header="方向" SelectionChanged="EditMode">
                                                     <ComboBoxItem Content="向左"/><ComboBoxItem Content="向右"/><ComboBoxItem Content="往返"/>
                                                     <ComboBoxItem Content="向外"/><ComboBoxItem Content="向内"/>
@@ -191,6 +192,12 @@
                                                 <Button x:Name="UndoButton" Content="撤销" Click="Undo"/>
                                                 <Button x:Name="DiscardLightButton" Content="放弃草稿" Click="DiscardLights"/>
                                             </StackPanel>
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                <ToggleSwitch x:Name="LoadSwitch" OnContent="跟随负载" OffContent="跟随负载" AutomationProperties.Name="跟随显卡负载" Toggled="ChangeFollowing"/>
+                                                <ToggleSwitch x:Name="MusicSwitch" Grid.Column="1" OnContent="音乐跟随" OffContent="音乐跟随" AutomationProperties.Name="音乐跟随" Toggled="ChangeFollowing"/>
+                                            </Grid>
+                                            <TextBlock x:Name="FollowStatus" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Border>
                                 </Grid>
@@ -200,14 +207,8 @@
                                             <ComboBox x:Name="PresetBox" MaxWidth="200" PlaceholderText="选择预设" AutomationProperties.Name="灯光预设" DisplayMemberPath="Name" SelectionChanged="ChoosePreset"/>
                                             <Button Content="保存预设" Click="SavePreset"/>
                                         </StackPanel>
-                                        <Grid ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                            <ToggleSwitch x:Name="LoadSwitch" Header="跟随显卡负载" Toggled="ChangeFollowing"/>
-                                            <ToggleSwitch x:Name="MusicSwitch" Grid.Column="1" Header="音乐跟随" Toggled="ChangeFollowing"/>
-                                        </Grid>
-                                        <TextBlock x:Name="FollowStatus" TextWrapping="Wrap"/>
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Button x:Name="OutputButton" Content="输出此方案" Click="SelectOutput"/>
+                                            <Button x:Name="SaveLightsButton" Content="仅保存灯效" Click="Apply"/>
                                             <Button x:Name="TrayButton" Content="收起到托盘" Click="HideToTray"/>
                                         </StackPanel>
                                     </StackPanel>
@@ -344,8 +345,8 @@
                                 <StackPanel Spacing="10">
                                     <ComboBox x:Name="AudioChoice" Header="播放设备" DisplayMemberPath="Name" DropDownOpened="LoadAudioChoices" SelectionChanged="ChangeAudioChoice"/>
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button x:Name="OutputIdleButton" Content="输出待机方案" Tag="0" Click="SelectOutput"/>
-                                        <Button x:Name="OutputLoadButton" Content="输出负载方案" Tag="1" Click="SelectOutput"/>
+                                        <Button x:Name="OutputIdleButton" Content="输出待机方案" Click="SelectOutput"/>
+                                        <Button x:Name="OutputLoadButton" Content="输出负载方案" Click="SelectOutput"/>
                                     </StackPanel>
                                     <Button x:Name="RestoreButton" Content="恢复初始灯光…" Click="Restore"/>
                                 </StackPanel>

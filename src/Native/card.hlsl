@@ -100,8 +100,9 @@ float3 studio(float2 uv)
 
 float3 emit(float4 lamp, float u, float2 settings)
 {
-    if (all(lamp.rgb == 0)) return float3(.12,.145,.17);
-    if (outputState.y == 0 || lamp.a == 0) return .04 + lamp.rgb*1.35;
+    bool audio = lamp.a == 5 || lamp.a == 11;
+    if (all(lamp.rgb == 0) || (audio && outputState.x == 0)) return float3(.12,.145,.17);
+    if ((!audio && outputState.y == 0) || lamp.a == 0) return .04 + lamp.rgb*1.35;
     float t = outputState.z * (.15 + settings.x*.012);
     float d = settings.y;
     if (d == 1 || (d == 2 && frac(t*.5) > .5)) u = 1-u;
