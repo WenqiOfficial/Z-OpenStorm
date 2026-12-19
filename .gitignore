@@ -406,6 +406,7 @@ FodyWeavers.xsd
 /work/
 /outputs/
 /tools/innoextract*
-/tools/*.py
-/$null
-/--
+/tools/i2c_callsites.py
+/tools/peutil.py
+/tools/relmap.py
+/tools/xref.py

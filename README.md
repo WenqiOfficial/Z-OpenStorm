@@ -1,33 +1,34 @@
 # Z-OpenStorm
 
-面向索泰显卡的 Windows 原生灯光与性能监测工具。当前 Alpha 使用 C#、.NET 10 和 WinUI 3，首张实测设备为 RTX 2080 Ti 至尊 Plus OC（N515C-1007）。
+面向索泰显卡的 Windows 控制中心。首张适配卡为 RTX 2080 Ti 至尊 Plus OC。界面使用 C#、.NET 10 和 WinUI 3，显卡模型由 Direct3D 11 实时渲染。
 
-[桌面界面设计](docs/interface-plan.md) · [模块定义](docs/modules.md) · [实卡测试与兼容状态](docs/testing-status.md)
+[下载 Windows x64 预览版](https://github.com/WenqiOfficial/Z-OpenStorm/releases) · [硬件支持](docs/hardware.md) · [实测记录](docs/testing-status.md) · [贡献显卡模型](models/README.md)
 
-## 在 Visual Studio 中运行
+![RTX 2080 Ti 模型正面](models/front.png)
 
-1. 使用 Visual Studio 2026，安装 .NET 桌面开发工具和 `global.json` 指定的 SDK。Visual Studio `18.11 LTSC` 与项目使用的 `.NET SDK 10.0.4xx` 是微软列出的配套组合。打开根目录的 `Z-OpenStorm.slnx`。[微软版本对应表](https://learn.microsoft.com/en-us/dotnet/core/porting/versioning-sdk-msbuild-vs)
-2. 将 `ZOpenStorm.App` 设为启动项目，选择 `Debug / x64`。`Z-OpenStorm` 配置连接实际显卡，`Z-OpenStorm · 演示设备` 配置载入随项目提供的六条记录。按 **F5** 运行。
-3. 在「测试资源管理器」运行 `ZOpenStorm.Tests`。在应用项目的「发布」中选择 `win-x64` 配置，`artifacts/publish` 会生成版本化 ZIP 和对应版本下可运行的 `win-x64` 目录。
+## 使用
 
-## 当前功能
+完整解压 ZIP，双击 `Z-OpenStorm.exe`。程序自带运行库，最低系统目标为 Windows 10 1809 x64。加上 `--demo` 参数可使用内置的六区灯光快照。
 
-- **主页**可增删、排序 GPU 占用率、风扇转速、显卡详情和灯效调整模块。
-- **灯光**提供双组灯区选择、颜色和亮度预览、效果、整卡开关、输出跟随、单区预设、应用与撤销。
-- **性能**显示占用率、显存、频率、功耗、温度趋势和各通道 RPM。自动、手动和曲线控制入口按实卡验证进度开放。
-- **配置**可保存和手动应用整套灯光，或按指定程序的运行状态切换。
-- **设置**集中管理主题、启动、托盘、采样频率、音频端点、设备重检、诊断与恢复。
+| 页面 | 操作 |
+| --- | --- |
+| 主页 | 增删、拖动监控和灯光模块，查看温度、频率与转速 |
+| 灯光 | 切换待机和负载组，编辑颜色、亮度、效果与方向，应用、撤销或跟随音乐 |
+| 性能 | 查看趋势，按驱动能力调整风扇、P0 频率偏移、功耗上限和声学温度目标 |
+| 配置 | 保存灯光方案，手动选择或按程序路径和优先级自动切换 |
+| 设置 | 切换冰蓝、黑红、浅色或系统主题，管理启动与托盘、模型、采样、备份和诊断 |
 
-## 命令行复核
+设置和设备快照保存在 `%LOCALAPPDATA%\Z-OpenStorm`。退出应用时会请求恢复本次接管的风扇。频率、功耗与声学目标可用「初值」填回本次检测值，再点击「应用」。
+
+## 开发
+
+用支持 `global.json` 所列 SDK 的 Visual Studio 打开 [解决方案](Z-OpenStorm.slnx)。需要 .NET 桌面开发、MSVC x64 和带 FXC 的 Windows SDK。选择 `ZOpenStorm.App`、x64，按 F5。构建会调用 `src/Native/build.cmd` 编译启动器、渲染库和着色器。
 
 ```powershell
 dotnet build Z-OpenStorm.slnx -c Release
-dotnet test Z-OpenStorm.slnx -c Release --no-build
-dotnet run --project src/ZOpenStorm.Diagnostics -- --abi
-dotnet run --project src/ZOpenStorm.Diagnostics -- --demo --exercise
+dotnet test tests/ZOpenStorm.Tests -c Release --no-build
 dotnet run --project src/ZOpenStorm.Diagnostics -- --output device-report.json
 dotnet publish src/ZOpenStorm.App -c Release -p:PublishProfile=win-x64
-pwsh ./tools/test-desktop.ps1 -AppPath ./artifacts/publish/0.2.0-alpha.1/win-x64/ZOpenStorm.App.exe
 ```
 
-发布包面向 Windows x64。Windows 10 最低目标为 1809（Build 17763），已实测的系统、板卡、功能及待验收项见[测试记录](docs/testing-status.md)。
+发布包位于 `artifacts/publish`。模型生成工具只在修改内置模型时使用。

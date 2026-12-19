@@ -12,10 +12,20 @@
     <Project Path="tests/ZOpenStorm.Tests/ZOpenStorm.Tests.csproj" />
   </Folder>
   <Folder Name="/docs/">
-    <File Path="docs/interface-plan.md" />
-    <File Path="docs/modules.md" />
-    <File Path="docs/product-plan.md" />
+    <File Path="docs/hardware.md" />
     <File Path="docs/testing-status.md" />
+  </Folder>
+  <Folder Name="/models/">
+    <File Path="models/README.md" />
+    <File Path="models/build_2080ti.py" />
+    <File Path="models/10DE-1E07-19DA-2513.glb" />
+  </Folder>
+  <Folder Name="/src/Native/">
+    <File Path="src/Native/build.cmd" />
+    <File Path="src/Native/launcher.cpp" />
+    <File Path="src/Native/launcher.rc" />
+    <File Path="src/Native/scene.cpp" />
+    <File Path="src/Native/card.hlsl" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />
