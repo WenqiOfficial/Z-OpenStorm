@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using ZOpenStorm.Core;
 
 namespace ZOpenStorm.Hardware.Windows;
@@ -74,62 +73,25 @@ internal sealed class WindowsDevice(NvApi api, nint handle, DeviceIdentity id) :
     public ITuningControl? Tuning => controls.Value;
     public IFanControl? FanControl => controls.Value?.Fans;
     public DeviceIdentity Identity { get; private set; } = id;
+    private ILightingController? lighting;
+    private ILightingController Lighting => lighting ?? throw new NotSupportedException("缺少匹配的灯控器。");
+
     internal string IdentifyController()
     {
-        var raw = ReadSelected([0xa0, 0xf1, 0, 0, 0, 0, 0, 0], 100);
-        var end = Array.IndexOf(raw, (byte)0);
-        var text = Encoding.ASCII.GetString(raw, 0, end >= 0 ? end : raw.Length);
-        Identity = Identity with { Controller = text.All(c => c is >= ' ' and <= '~') ? text : "" };
+        ILightingController candidate = BoardCatalog.Resolve(Identity)?.Controller switch
+        {
+            "N515C-1007" => new N515cLighting(api, handle),
+            _ => throw new NotSupportedException("此板卡未登记灯控协议。")
+        };
+        Identity = Identity with { Controller = candidate.Identify() };
+        if (Identity.HasLighting) lighting = candidate;
         return Identity.Controller;
     }
-    private void RequireProfile()
-    {
-        if (!Identity.HasLighting) throw new NotSupportedException("缺少匹配的板卡或控制器身份。");
-    }
+
     public Telemetry Sample() => api.Sample(handle) with { Performance = Nvml.Sample(performanceDevice.Value) };
-    public ZoneRecord ReadZone(ZoneKey key)
-    {
-        RequireProfile();
-        return new(key, Convert.ToHexString(ReadSelected(key.Selector(), 50)));
-    }
-    private byte[] ReadSelected(byte[] selector, int settleMs)
-    {
-        // A transient NACK can affect either half. Repeat the whole read selection under the device mutex.
-        for (int attempt = 1; ; attempt++)
-        {
-            try
-            {
-                api.Transfer(handle, false, null, selector);
-                Thread.Sleep(settleMs);
-                var bytes = new byte[32];
-                api.Transfer(handle, true, 0xA0, bytes);
-                return bytes;
-            }
-            catch (NvApiException ex) when (ex.Status == -1 && attempt < 3) { Thread.Sleep(150 * attempt); }
-        }
-    }
-    public void WriteZone(ZoneRecord record)
-    {
-        RequireProfile();
-        api.Transfer(handle, false, 0xa0, record.Frame());
-    }
-    public void SetPower(bool enabled)
-    {
-        RequireProfile();
-        var frame = new byte[30];
-        frame[0] = enabled ? (byte)1 : (byte)0;
-        api.Transfer(handle, false, 0xa0, frame);
-    }
-    public void RequestBank(byte bank)
-    {
-        RequireProfile();
-        if (bank > 1) throw new ArgumentOutOfRangeException(nameof(bank));
-        api.Transfer(handle, false, 0xa2, [bank]);
-    }
-    public void SendEnvelope(byte level)
-    {
-        RequireProfile();
-        if (level > 100) throw new ArgumentOutOfRangeException(nameof(level));
-        api.Transfer(handle, false, 0xa3, [level], 3);
-    }
+    public ZoneRecord ReadZone(ZoneKey key) => Lighting.ReadZone(key);
+    public void WriteZone(ZoneRecord record) => Lighting.WriteZone(record);
+    public void SetPower(bool enabled) => Lighting.SetPower(enabled);
+    public void RequestBank(byte bank) => Lighting.RequestBank(bank);
+    public void SendEnvelope(byte level) => Lighting.SendEnvelope(level);
 }

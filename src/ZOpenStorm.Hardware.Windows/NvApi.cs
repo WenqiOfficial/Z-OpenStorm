@@ -147,7 +147,7 @@ internal sealed unsafe class NvApi
         var pstate = ReadNumber(handle, 0x927DA4F6);
         return new(DateTimeOffset.UtcNow, celsius, fans.OrderBy(f => f.Channel).ToArray(), pstate <= 15 ? (int?)pstate : null);
     }
-    public void Transfer(nint handle, bool read, byte? register, Span<byte> bytes, uint speed = 4)
+    public void Transfer(nint handle, byte address, bool read, byte? register, Span<byte> bytes, uint speed = 4)
     {
         var transfer = (delegate* unmanaged[Cdecl]<nint, I2cInfo*, uint*, int>)Required(read ? 0x4D7B0709u : 0x283AC65Au);
         byte reg = register.GetValueOrDefault();
@@ -156,7 +156,7 @@ internal sealed unsafe class NvApi
         {
             var info = new I2cInfo
             {
-                Version = (3u << 16) | (uint)sizeof(I2cInfo), DisplayMask = 1, Ddc = 1, Address = 0x92,
+                Version = (3u << 16) | (uint)sizeof(I2cInfo), DisplayMask = 1, Ddc = 1, Address = address,
                 Register = register.HasValue ? &reg : null, RegisterSize = register.HasValue ? 1u : 0u,
                 Data = data, Length = (uint)bytes.Length, DeprecatedSpeed = 0xffff, Speed = speed, Port = 1, PortSet = 1
             };
