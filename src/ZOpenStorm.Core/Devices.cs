@@ -6,11 +6,27 @@ namespace ZOpenStorm.Core;
 public sealed record DeviceIdentity(string Name, uint PciId, uint SubsystemId, uint? Bus,
     uint? Slot, string Bios, string Driver, string Controller, bool Demo = false)
 {
-    public bool IsBaselineBoard => PciId == 0x1E0710DE && SubsystemId == 0x251319DA;
-    public bool HasLighting => IsBaselineBoard && Controller == "N515C-1007" && Bus.HasValue && Slot.HasValue;
+    public bool IsBaselineBoard => BoardCatalog.Resolve(this) == BoardCatalog.SupremePlus;
+    public bool HasLighting => BoardCatalog.Resolve(this)?.Matches(this) == true;
     public string Pci => $"{PciId & 0xffff:X4}:{PciId >> 16:X4} / {SubsystemId & 0xffff:X4}:{SubsystemId >> 16:X4}";
     public string BusLabel => Bus is { } bus && Slot is { } slot ? $"{bus:X2}:{slot:X2}" : "—";
     public string Key => $"{(Demo ? "demo" : "gpu")}-{PciId:X8}-{SubsystemId:X8}-{Bus}-{Slot}-{Bios}-{Controller}";
+}
+
+public sealed record BoardDefinition(string Controller, int FanChannels)
+{
+    public bool Matches(DeviceIdentity device) =>
+        device.Controller == Controller && device.Bus.HasValue && device.Slot.HasValue;
+}
+
+public static class BoardCatalog
+{
+    public static readonly BoardDefinition SupremePlus = new("N515C-1007", 2);
+    public static BoardDefinition? Resolve(DeviceIdentity device) => (device.PciId, device.SubsystemId) switch
+    {
+        (0x1E0710DE, 0x251319DA) => SupremePlus,
+        _ => null
+    };
 }
 
 public sealed record FanReading(uint Channel, uint Rpm, uint? DutyPercent);
@@ -24,15 +40,26 @@ public sealed record Telemetry(DateTimeOffset Time, int? Celsius, IReadOnlyList<
     public FanReading? Fan(uint id) => Fans.FirstOrDefault(f => f.Channel == id);
 }
 
-// FireStorm Auto / Manual / Advanced. A backend advertises these modes only after board validation.
 public enum FanMode { Automatic, Manual, Curve }
 public sealed record CurvePoint(int Celsius, int DutyPercent);
-public interface IFanControl
+public sealed record FanLimits(int Count, int MinPercent, int MaxPercent);
+public interface IFanControl : IDisposable
 {
-    IReadOnlySet<FanMode> SupportedModes { get; }
+    FanLimits Limits { get; }
+    bool Active { get; }
+    string Status { get; }
+    void ReleaseControl();
     void RestoreAutomatic(uint channel);
     void SetDuty(uint channel, int percent);
     void SetCurve(uint channel, IReadOnlyList<CurvePoint> points);
+}
+
+public enum TuningParameter { CoreOffset, MemoryOffset, PowerLimit, AcousticThreshold }
+public sealed record TuningRange(TuningParameter Parameter, int Minimum, int Maximum, int Current);
+public interface ITuningControl
+{
+    TuningRange[] Read();
+    void Apply(TuningRange expected, int value);
 }
 
 public interface IStormDevice
@@ -40,6 +67,7 @@ public interface IStormDevice
     DeviceIdentity Identity { get; }
     string LockKey => DeviceLock.BusKey(Identity);
     IFanControl? FanControl => null;
+    ITuningControl? Tuning => null;
     Telemetry Sample();
     ZoneRecord ReadZone(ZoneKey key);
     void WriteZone(ZoneRecord record);

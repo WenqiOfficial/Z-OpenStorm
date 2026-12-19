@@ -53,7 +53,19 @@ public sealed partial class MainWindow : Window
         {
             if (writingRecords) { e.Cancel = true; closeAfterWrite = true; }
             else if (preferences.CloseToTray && !exiting && TryHideToTray()) e.Cancel = true;
-            else readCancellation?.Cancel();
+            else
+            {
+                try { session?.Fans?.Dispose(); }
+                catch (Exception ex)
+                {
+                    e.Cancel = true;
+                    exiting = false;
+                    ShowWindow();
+                    Warning(ex.Message);
+                    return;
+                }
+                readCancellation?.Cancel();
+            }
         };
         AppWindow.Changed += (_, _) => UpdateVisibility();
         Closed += OnClosed;
@@ -100,6 +112,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task BindDevice()
     {
+        session?.Fans?.ReleaseControl();
         await StopFollowing();
         var previous = session?.Identity.Key;
         session = null;
@@ -107,6 +120,8 @@ public sealed partial class MainWindow : Window
         outputBank = null;
         records = [];
         fanRows.Clear();
+        TuningRows.Children.Clear();
+        CoolingPanel.Visibility = TuningPanel.Visibility = Visibility.Collapsed;
         FanRows.Children.Clear();
         HomeFanRows.Children.Clear();
         homeFanRows.Clear();
@@ -133,7 +148,9 @@ public sealed partial class MainWindow : Window
         else foreach (var record in records)
             if (drafts.TryGetValue(record.Key, out var draft) && draft == record.Style) drafts.Remove(record.Key);
         if (report.Issues.Length > 0) Warning(string.Join("\n", report.Issues));
-        if (device.Identity.IsBaselineBoard) { AddChannel(1); AddChannel(2); }
+        int channels = BoardCatalog.Resolve(device.Identity)?.FanChannels ?? 0;
+        for (uint channel = 1; channel <= channels; channel++) AddChannel(channel);
+        ConfigurePerformance(report);
         DisplaySensors(report.Sensors);
         if (records.Length > 0) PaintEditor();
         LoadProfiles();
@@ -187,6 +204,7 @@ public sealed partial class MainWindow : Window
         DeviceBadge.Visibility = ShowWhen(discovery.Devices.Count <= 1);
         DeviceBadge.Text = session?.Identity.Name ?? "未检测到显卡";
         DetectButton.IsEnabled = !busy;
+        TuningPanel.IsHitTestVisible = CoolingPanel.IsHitTestVisible = !busy;
         ExportButton.IsEnabled = !busy;
         ImportModelButton.IsEnabled = !busy && session != null;
         RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup;
@@ -506,6 +524,7 @@ public sealed partial class MainWindow : Window
     private void DisplaySensors(Telemetry reading)
     {
         sample = reading;
+        if (session?.Fans is { Status.Length: > 0 } control) FanState.Text = control.Status;
         stage?.Sample(reading);
         StageClock.Text = Metric(reading.Performance?.CoreMhz, " MHz");
         StageTemp.Text = Temperature.Text = reading.Celsius.HasValue ? $"{reading.Celsius} °C" : "—";

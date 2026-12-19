@@ -4,6 +4,14 @@ public sealed class DeviceSession(IStormDevice device, LocalStore store)
 {
     private Telemetry? latest;
     public DeviceIdentity Identity => device.Identity;
+    public IFanControl? Fans => device.FanControl;
+    public TuningRange[] Tuning() => Locked(() => device.Tuning?.Read() ?? []);
+    public void Tune(TuningRange expected, int value) => Locked(() =>
+    {
+        var control = device.Tuning ?? throw new NotSupportedException();
+        control.Apply(expected, value);
+        return true;
+    });
     public LocalStore Store => store;
     private T Locked<T>(Func<T> action) => DeviceLock.Run(device.LockKey, action);
     public Telemetry Sample() => Locked(() => latest = device.Sample());

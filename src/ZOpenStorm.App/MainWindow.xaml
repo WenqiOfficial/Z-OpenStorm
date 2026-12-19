@@ -195,16 +195,31 @@
                             </Border>
                             <TextBlock x:Name="FanHeading" Text="风扇通道" Style="{StaticResource ModuleTitle}"/>
                             <StackPanel x:Name="FanRows" Spacing="8"/>
-                            <Border Style="{StaticResource PanelCard}">
+                            <Border x:Name="CoolingPanel" Visibility="Collapsed" Style="{StaticResource PanelCard}">
                                 <StackPanel Spacing="12">
-                                    <Grid>
-                                        <TextBlock Text="风扇控制" Style="{StaticResource ModuleTitle}"/>
-                                        <TextBlock Text="只读" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                    </Grid>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button Content="自动" IsEnabled="False"/><Button Content="手动" IsEnabled="False"/><Button Content="曲线" IsEnabled="False"/>
+                                    <TextBlock Text="散热策略" Style="{StaticResource ModuleTitle}"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <ComboBox x:Name="CoolingChannel" AutomationProperties.Name="风扇控制器" SelectionChanged="ShowCooling"/>
+                                        <ComboBox x:Name="CoolingMode" SelectedIndex="0" AutomationProperties.Name="调速方式" SelectionChanged="ShowCooling">
+                                            <ComboBoxItem Content="驱动自动"/><ComboBoxItem Content="固定转速"/><ComboBoxItem Content="温度曲线"/>
+                                        </ComboBox>
                                     </StackPanel>
+                                    <Grid x:Name="FixedFan" ColumnSpacing="14" Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Slider x:Name="FanDuty" Foreground="{StaticResource StormAccent}" ValueChanged="DutyChanged" AutomationProperties.Name="占空比"/>
+                                        <TextBlock x:Name="DutyValue" Grid.Column="1" VerticalAlignment="Center" FontSize="20"/>
+                                    </Grid>
+                                    <Grid x:Name="CurveEditor" ColumnSpacing="12" Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    </Grid>
+                                    <TextBlock x:Name="FanState" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <Button x:Name="ApplyFanButton" Content="应用散热策略" Style="{ThemeResource AccentButtonStyle}" Click="ApplyCooling"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="TuningPanel" Style="{StaticResource PanelCard}" Visibility="Collapsed">
+                                <StackPanel Spacing="16">
+                                    <TextBlock Text="性能调整" Style="{StaticResource ModuleTitle}"/>
+                                    <StackPanel x:Name="TuningRows" Spacing="16"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

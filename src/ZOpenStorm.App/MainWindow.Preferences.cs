@@ -24,7 +24,7 @@ public sealed partial class MainWindow
 
     private bool TryLeaveIdleIcon()
     {
-        if (!Portable || demo || busy || checkingProfiles || paused || follower != null || HasLightingDraft ||
+        if (!Portable || demo || busy || checkingProfiles || paused || follower != null || HasLightingDraft || session?.Fans?.Active == true ||
             profiles.Automatic || profileLoadError || profileFault || discovery.Devices.Count > 1) return false;
 
         var signal = $@"Local\ZOpenStorm-{Guid.NewGuid():N}";

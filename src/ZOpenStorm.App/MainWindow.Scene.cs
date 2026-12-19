@@ -41,6 +41,8 @@ public sealed partial class MainWindow
         int request = ++modelRequest;
         stage?.Dispose();
         ModelPanel.Visibility = Visibility.Collapsed;
+        StageText.Visibility = Visibility.Visible;
+        RestoreModelButton.IsEnabled = false;
         StageTitle.Text = session?.Identity.Name.Replace("NVIDIA ", "").Replace(" · 演示", "") ?? "Z-OpenStorm";
         StageSeries.Text = session?.Identity.IsBaselineBoard == true ? "ZOTAC   /   至尊 PLUS OC" : "Z-OPENSTORM";
         if (session == null) return;
@@ -55,6 +57,7 @@ public sealed partial class MainWindow
             if (request != modelRequest || closed || !AppWindow.IsVisible || background) return;
             if (model.Board != key) throw new InvalidDataException("模型与板卡编号不匹配。");
             ModelPanel.Visibility = Visibility.Visible;
+            StageText.Visibility = ShowWhen(Stage.ActualWidth / Stage.Height >= 2.32);
             stage ??= new(ModelPanel, StageError);
             stage.Attach(model);
             stage.Sample(sample);
@@ -67,6 +70,7 @@ public sealed partial class MainWindow
     private void StageError(string message)
     {
         ModelPanel.Visibility = Visibility.Collapsed;
+        StageText.Visibility = Visibility.Visible;
         Warning($"无法显示显卡模型 · {message}");
     }
 

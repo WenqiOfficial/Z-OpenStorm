@@ -3,7 +3,7 @@ using ZOpenStorm.Core;
 
 namespace ZOpenStorm.Hardware.Windows;
 
-internal sealed unsafe class Nvml
+internal sealed unsafe partial class Nvml
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct PciInfo
@@ -34,6 +34,7 @@ internal sealed unsafe class Nvml
 
     private Nvml(nint library)
     {
+        this.library = library;
         nint Export(string name) => NativeLibrary.TryGetExport(library, name, out var pointer) ? pointer : 0;
         count = (delegate* unmanaged[Cdecl]<uint*, int>)Export("nvmlDeviceGetCount_v2");
         byIndex = (delegate* unmanaged[Cdecl]<uint, nint*, int>)Export("nvmlDeviceGetHandleByIndex_v2");

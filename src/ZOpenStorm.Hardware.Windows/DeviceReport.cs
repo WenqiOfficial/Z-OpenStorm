@@ -8,6 +8,8 @@ namespace ZOpenStorm.Hardware.Windows;
 public sealed record DeviceReport(int Schema, DateTimeOffset Captured, string AppVersion, string Windows,
     DeviceIdentity Device, Telemetry Sensors, ZoneRecord[] Records, string[] Issues)
 {
+    public TuningRange[] Tuning { get; init; } = [];
+    public FanLimits? FanLimits { get; init; }
     public static DeviceReport Read(DeviceSession session, IEnumerable<string> discoveryIssues)
     {
         var issues = discoveryIssues.ToList();
@@ -22,7 +24,10 @@ public sealed record DeviceReport(int Schema, DateTimeOffset Captured, string Ap
         }
         var version = typeof(DeviceReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
             .InformationalVersion.Split('+')[0];
-        return new(1, DateTimeOffset.UtcNow, version, SystemVersion(), session.Identity, sensors, records, issues.ToArray());
+        return new(1, DateTimeOffset.UtcNow, version, SystemVersion(), session.Identity, sensors, records, issues.ToArray())
+        {
+            Tuning = session.Tuning(), FanLimits = session.Fans?.Limits
+        };
     }
     private static string SystemVersion()
     {

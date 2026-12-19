@@ -23,7 +23,7 @@ public static class DeviceCatalog
                 {
                     var id = api.Describe(handle);
                     var card = new WindowsDevice(api, handle, id);
-                    if (id.IsBaselineBoard && api.HasI2c && id.Bus.HasValue && id.Slot.HasValue)
+                    if (BoardCatalog.Resolve(id) != null && api.HasI2c && id.Bus.HasValue && id.Slot.HasValue)
                     {
                         try { DeviceLock.Run(DeviceLock.BusKey(id), card.IdentifyController); }
                         catch (Exception ex) { issues.Add($"{id.Name} · {ex.Message}"); }
@@ -70,6 +70,9 @@ public static class DeviceCatalog
 internal sealed class WindowsDevice(NvApi api, nint handle, DeviceIdentity id) : IStormDevice
 {
     private readonly Lazy<nint> performanceDevice = new(() => Nvml.Bind(id));
+    private readonly Lazy<Nvml.Controls?> controls = new(() => Nvml.Probe(id));
+    public ITuningControl? Tuning => controls.Value;
+    public IFanControl? FanControl => controls.Value?.Fans;
     public DeviceIdentity Identity { get; private set; } = id;
     internal string IdentifyController()
     {
