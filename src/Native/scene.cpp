@@ -34,9 +34,7 @@ struct Scene
     void initialize(IUnknown* control, const void* data, UINT vertexCount, UINT width, UINT height, float scale)
     {
         check(control->QueryInterface(IID_PPV_ARGS(&panel)));
-        D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-        check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                                &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context));
+        createPipeline(D3D_DRIVER_TYPE_HARDWARE, data, vertexCount);
         ComPtr<IDXGIDevice1> dxgi;
         ComPtr<IDXGIAdapter> adapter;
         ComPtr<IDXGIFactory2> factory;
@@ -56,6 +54,15 @@ struct Scene
         ComPtr<IDXGISwapChain1> swapChain;
         check(factory->CreateSwapChainForComposition(device.Get(), &swap, nullptr, &swapChain));
         check(swapChain.As(&chain));
+        resize(width, height, scale);
+        check(panel->SetSwapChain(chain.Get()));
+    }
+
+    void createPipeline(D3D_DRIVER_TYPE driver, const void* data, UINT vertexCount)
+    {
+        D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+        check(D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context));
         check(device->CreateVertexShader(stageCode, sizeof(stageCode), nullptr, &stage));
         check(device->CreateVertexShader(modelCode, sizeof(modelCode), nullptr, &model));
         check(device->CreatePixelShader(shadeCode, sizeof(shadeCode), nullptr, &shade));
@@ -79,8 +86,6 @@ struct Scene
         state.DepthClipEnable = TRUE;
         state.MultisampleEnable = TRUE;
         check(device->CreateRasterizerState(&state, &raster));
-        resize(width, height, scale);
-        check(panel->SetSwapChain(chain.Get()));
     }
 
     void resize(UINT width, UINT height, float scale)
@@ -94,6 +99,11 @@ struct Scene
         DXGI_MATRIX_3X2_F matrix{ 1/scale, 0, 0, 1/scale, 0, 0 };
         check(chain->SetMatrixTransform(&matrix));
         check(chain->GetBuffer(0, IID_PPV_ARGS(&buffer)));
+        createTargets(width, height);
+    }
+
+    void createTargets(UINT width, UINT height)
+    {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = width;
         desc.Height = height;
@@ -112,7 +122,7 @@ struct Scene
         context->RSSetViewports(1, &viewport);
     }
 
-    HRESULT draw(const void* values)
+    void render(const void* values)
     {
         context->UpdateSubresource(uniforms.Get(), 0, nullptr, values, 0, 0);
         context->OMSetRenderTargets(1, target.GetAddressOf(), depth.Get());
@@ -130,8 +140,6 @@ struct Scene
         context->VSSetShader(model.Get(), nullptr, 0);
         context->Draw(count, 0);
         context->ResolveSubresource(buffer.Get(), 0, color.Get(), 0, format);
-        auto result = chain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
-        return result == DXGI_ERROR_WAS_STILL_DRAWING ? S_FALSE : result;
     }
 };
 
@@ -153,7 +161,45 @@ API HRESULT ResizeScene(Scene* scene, UINT width, UINT height, float scale)
     catch (HRESULT error) { return error; }
 }
 
-API HRESULT DrawScene(Scene* scene, const void* values) { return scene->draw(values); }
+API HRESULT DrawScene(Scene* scene, const void* values)
+{
+    scene->render(values);
+    auto result = scene->chain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+    return result == DXGI_ERROR_WAS_STILL_DRAWING ? S_FALSE : result;
+}
+
+#ifdef STORM_PREVIEW
+// RenderTargetBitmap omits SwapChainPanel. Resolve the same shaders into an offscreen BGRA texture.
+API HRESULT CaptureScene(const void* mesh, UINT count, const void* values, UINT width, UINT height, BYTE* pixels, UINT bytes)
+{
+    if (!width || !height || width > bytes / 4 / height) return E_INVALIDARG;
+    try {
+        Scene scene;
+        scene.createPipeline(D3D_DRIVER_TYPE_WARP, mesh, count);
+        scene.createTargets(width, height);
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width;
+        desc.Height = height;
+        desc.Format = Scene::format;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        check(scene.device->CreateTexture2D(&desc, nullptr, &scene.buffer));
+        scene.render(values);
+
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> capture;
+        check(scene.device->CreateTexture2D(&desc, nullptr, &capture));
+        scene.context->CopyResource(capture.Get(), scene.buffer.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(scene.context->Map(capture.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+        for (UINT y = 0; y < height; ++y)
+            memcpy(pixels + y * width * 4, static_cast<BYTE*>(mapped.pData) + y * mapped.RowPitch, width * 4);
+        scene.context->Unmap(capture.Get(), 0);
+        return S_OK;
+    } catch (HRESULT error) { return error; }
+      catch (...) { return E_FAIL; }
+}
+#endif
 
 API void ReleaseScene(Scene* scene)
 {

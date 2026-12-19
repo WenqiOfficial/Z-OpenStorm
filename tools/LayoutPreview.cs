@@ -2,9 +2,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using ZOpenStorm.App.Scene;
 using ZOpenStorm.Core;
 using ZOpenStorm.Hardware.Windows;
 
@@ -19,7 +19,8 @@ public sealed partial class MainWindow
         {
             Directory.CreateDirectory(output);
             PageGrid.Loaded -= FirstLoad;
-            preferences = preferences with { ReduceMotion = true };
+            var name = Environment.GetCommandLineArgs()[1];
+            preferences = preferences with { ReduceMotion = true, Theme = name == "performance" ? 3 : 2 };
             ApplyPreferences();
             var device = new ReplayDevice();
             session = new DeviceSession(device, new LocalStore(settingsRoot, device.Identity));
@@ -33,7 +34,8 @@ public sealed partial class MainWindow
                     new(TuningParameter.AcousticThreshold, 65, 88, 84)
                 ]
             };
-            records = report.Records;
+            var light = new ZoneStyle(Red ? "#FF172A" : "#34E2FD", 100, 0);
+            records = report.Records.Select(record => record.Key is { Bank: 1, Zone: < 2 } ? record.WithStyle(light) : record).ToArray();
             ConfigurePerformance(report);
             CoolingMode.SelectedIndex = 2;
             var now = DateTimeOffset.UtcNow;
@@ -53,46 +55,65 @@ public sealed partial class MainWindow
             activeProfile = example.Id;
             RefreshProfiles();
             EnableControls();
-            StageSeries.Text = "ZOTAC   /   至尊 PLUS OC";
-            StageTitle.Text = "RTX 2080 Ti";
+            SetStageIdentity();
             ModelPanel.Visibility = Visibility.Visible;
-            // RenderTargetBitmap skips Direct3D swap chains. Use the same model's rendered views.
-            var model = new Image { Stretch = Stretch.Uniform };
-            Stage.Children.Insert(1, model);
-            var name = Environment.GetCommandLineArgs()[1];
-            (object? nav, string view) = name switch
-            {
-                "home" => (HomeNav, "front"),
-                "performance" => (PerformanceNav, "exploded"),
-                "lighting" => (LightingNav, "side"),
-                "profiles" => (ProfilesNav, "front"),
-                "settings" => (null, "rear"),
-                _ => throw new ArgumentException(name)
-            };
-            using var file = File.OpenRead(Path.Combine("models", view + ".png"));
-            var bitmap = new BitmapImage();
-            await bitmap.SetSourceAsync(file.AsRandomAccessStream());
-            model.Source = bitmap;
+            var model = CardModel.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "Models", "openstorm.glb"));
+            stage = new CardStage(ModelPanel, StageError);
+            stage.Sample(sample);
+            var frame = new Image { Stretch = Stretch.Fill };
+            Stage.Children.Insert(1, frame);
+            // Let WinUI attach the hidden root before the first layout pass.
+            await Task.Delay(100);
             foreach (int width in new[] { 1200, 640 })
             {
-                Console.WriteLine($"{name}-{width}.png");
                 Root.Width = width;
                 Root.Height = 800;
                 Navigation.IsPaneOpen = width >= Navigation.ExpandedModeThresholdWidth;
-                model.Margin = new Thickness(width > 820 ? (width - Navigation.OpenPaneLength - 40) * .36 : 0, 0, 0, 0);
-                Root.Measure(new Size(width, 800));
-                Root.Arrange(new Rect(0, 0, width, 800));
                 Root.UpdateLayout();
-                Navigation.SelectedItem = nav ?? Navigation.SettingsItem;
+                Navigation.SelectedItem = name switch
+                {
+                    "home" => HomeNav,
+                    "performance" => PerformanceNav,
+                    "lighting" => LightingNav,
+                    "profiles" => ProfilesNav,
+                    "settings" => Navigation.SettingsItem,
+                    _ => throw new ArgumentException(name)
+                };
                 Navigation.IsPaneOpen = width >= Navigation.ExpandedModeThresholdWidth;
                 await Task.Delay(400);
                 ArrangeScene();
+                Root.UpdateLayout();
+                UpdateScene();
+                frame.Source = stage.Capture(model);
                 Root.UpdateLayout();
                 DrawCharts();
                 DrawCoolingCurve();
                 var target = new RenderTargetBitmap();
                 await target.RenderAsync(Root, width, 800);
-                using var stream = File.Create(Path.Combine(output, $"{name}-{width}.png")).AsRandomAccessStream();
+                var path = Path.Combine(output, $"{name}-{width}.png");
+                await SaveLayout(target, path);
+                Console.WriteLine(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            Environment.ExitCode = 1;
+        }
+        finally
+        {
+            stage?.Dispose();
+            Application.Current.Exit();
+        }
+    }
+
+    private static async Task SaveLayout(RenderTargetBitmap target, string path)
+    {
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var stream = File.Create(temporary).AsRandomAccessStream())
+            {
                 var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
                 using var pixels = DataReader.FromBuffer(await target.GetPixelsAsync());
                 var data = new byte[pixels.UnconsumedBufferLength];
@@ -101,12 +122,8 @@ public sealed partial class MainWindow
                     (uint)target.PixelWidth, (uint)target.PixelHeight, 96, 96, data);
                 await encoder.FlushAsync();
             }
+            File.Move(temporary, path, overwrite: true);
         }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine(ex);
-            Environment.ExitCode = 1;
-        }
-        finally { Application.Current.Exit(); }
+        finally { File.Delete(temporary); }
     }
 }

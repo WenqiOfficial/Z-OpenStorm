@@ -17,8 +17,8 @@
   </Folder>
   <Folder Name="/models/">
     <File Path="models/README.md" />
-    <File Path="models/build_2080ti.py" />
-    <File Path="models/10DE-1E07-19DA-2513.glb" />
+    <File Path="models/build_card.py" />
+    <File Path="models/openstorm.glb" />
   </Folder>
   <Folder Name="/src/Native/">
     <File Path="src/Native/build.cmd" />
@@ -31,6 +31,7 @@
     <File Path="Directory.Build.props" />
     <File Path="global.json" />
     <File Path="README.md" />
+    <File Path="tools/LayoutPreview.cs" />
     <File Path="tools/test-desktop.ps1" />
   </Folder>
 </Solution>

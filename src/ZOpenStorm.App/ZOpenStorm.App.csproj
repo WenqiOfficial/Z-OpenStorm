@@ -31,6 +31,7 @@
   </Target>
   <PropertyGroup>
     <NativeOut>$(MSBuildProjectDirectory)\obj\$(Configuration)\native</NativeOut>
+    <NativeOut Condition="'$(StormPreview)' == 'true'">$(MSBuildProjectDirectory)\obj\LayoutPreview\$(Configuration)\native</NativeOut>
   </PropertyGroup>
   <ItemGroup>
     <NativeSource Include="../Native/*;Assets/OpenStorm.ico" />
@@ -42,15 +43,19 @@
     <OutputPath>bin/LayoutPreview/$(Configuration)/</OutputPath>
     <IntermediateOutputPath>obj/LayoutPreview/$(Configuration)/</IntermediateOutputPath>
     <IsPublishable>false</IsPublishable>
+    <PreviewPage Condition="'$(PreviewPage)' == ''">all</PreviewPage>
   </PropertyGroup>
   <ItemGroup Condition="'$(StormPreview)' == 'true'">
     <Compile Include="../../tools/LayoutPreview.cs" Link="LayoutPreview.cs" />
     <LayoutPage Include="home;performance;lighting;profiles;settings" />
   </ItemGroup>
   <Target Name="PreviewLayouts" DependsOnTargets="Build" Condition="'$(StormPreview)' == 'true'">
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../.." Timeout="15000" Command="&quot;$(TargetDir)$(TargetName).exe&quot; %(LayoutPage.Identity)" />
+    <Error Condition="'$(PreviewPage)' != 'all' and !@(LayoutPage->AnyHaveMetadataValue('Identity', '$(PreviewPage)'))"
+           Text="PreviewPage must be home, performance, lighting, profiles, settings or all." />
+    <Exec Condition="'$(PreviewPage)' == 'all' or '$(PreviewPage)' == '%(LayoutPage.Identity)'"
+          WorkingDirectory="$(MSBuildProjectDirectory)/../.." Timeout="15000" Command="&quot;$(TargetDir)$(TargetName).exe&quot; %(LayoutPage.Identity)" />
   </Target>
   <Target Name="BuildNative" BeforeTargets="PrepareForBuild" Inputs="@(NativeSource);$(MSBuildProjectFullPath)" Outputs="$(NativeOut)\Z-OpenStorm.exe;$(NativeOut)\StormScene.dll">
-    <Exec Command="&quot;$(MSBuildProjectDirectory)\..\Native\build.cmd&quot; &quot;$(NativeOut)&quot; &quot;$(PkgMicrosoft_WindowsAppSDK_WinUI)\include&quot;" />
+    <Exec Command="&quot;$(MSBuildProjectDirectory)\..\Native\build.cmd&quot; &quot;$(NativeOut)&quot; &quot;$(PkgMicrosoft_WindowsAppSDK_WinUI)\include&quot; &quot;$(StormPreview)&quot;" />
   </Target>
 </Project>

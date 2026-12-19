@@ -10,6 +10,7 @@ if not exist "%OUT%" mkdir "%OUT%"
 rc /nologo /fo "%OUT%\launcher.res" launcher.rc
 if errorlevel 1 exit /b 1
 set "FLAGS=/nologo /O2 /MT /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE /W4 /wd4324 /wd4100"
+if /I "%~3"=="true" set "FLAGS=%FLAGS% /DSTORM_PREVIEW"
 cl %FLAGS% launcher.cpp "%OUT%\launcher.res" /Fo"%OUT%\launcher.obj" /Fe"%OUT%\Z-OpenStorm.exe" /link user32.lib shell32.lib /SUBSYSTEM:WINDOWS
 if errorlevel 1 exit /b 1
 for %%s in (model stage) do (

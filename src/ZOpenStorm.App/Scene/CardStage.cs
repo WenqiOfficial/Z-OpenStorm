@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using WinRT;
@@ -151,22 +152,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
                 Marshal.ThrowExceptionForHR(ResizeScene(handle, size.Width, size.Height, size.Scale));
             }
 
-            float t = moving ? elapsed/.58f : 1;
-            float ease = t*t*(3-2*t);
-            frame.Pose = cameraPose = Vector4.Lerp(startPose, targetPose, ease);
-            float aspect = (float)size.Width / size.Height;
-            frame.Viewport = new(aspect, float.Lerp(startSplit, targetSplit, ease), panel.ActualWidth < 780 ? 0 : .36f, load);
-            if (live)
-            {
-                phase = (phase + dt) % 3600;
-                frame.Telemetry.X = (frame.Telemetry.X - dt*rotorSpeeds.X) % MathF.Tau;
-                frame.Telemetry.Y = (frame.Telemetry.Y - dt*rotorSpeeds.Y) % MathF.Tau;
-                frame.Extra.Z = (frame.Extra.Z - dt*rotorSpeeds.Z) % MathF.Tau;
-            }
-            if (motion && view == View.Home) frame.Pose.Y += .033f*MathF.Sin(phase*.49f);
-            frame.Pose.W *= Math.Min(1, aspect * (frame.Viewport.Z == 0 ? .51f : .30f));
-            float level = follower?.Level is byte envelope ? envelope / 100f : motion ? .67f+.33f*MathF.Cos(phase*3) : 1;
-            frame.Output = new(level, motion ? 1 : 0, phase, view == View.Settings ? .72f : 1);
+            PrepareFrame(moving ? elapsed/.58f : 1, live ? dt : 0);
             int result = DrawScene(handle, in frame);
             Marshal.ThrowExceptionForHR(result);
             dirty = result != 0;
@@ -180,6 +166,45 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
     }
 
     private Vector4 cameraPose;
+
+    private void PrepareFrame(float progress, float dt)
+    {
+        float ease = progress * progress * (3 - 2 * progress);
+        frame.Pose = cameraPose = Vector4.Lerp(startPose, targetPose, ease);
+        float aspect = (float)size.Width / size.Height;
+        frame.Viewport = new(aspect, float.Lerp(startSplit, targetSplit, ease), panel.ActualWidth < 780 ? 0 : .36f, load);
+        if (dt > 0)
+        {
+            phase = (phase + dt) % 3600;
+            frame.Telemetry.X = (frame.Telemetry.X - dt*rotorSpeeds.X) % MathF.Tau;
+            frame.Telemetry.Y = (frame.Telemetry.Y - dt*rotorSpeeds.Y) % MathF.Tau;
+            frame.Extra.Z = (frame.Extra.Z - dt*rotorSpeeds.Z) % MathF.Tau;
+        }
+        if (motion && view == View.Home) frame.Pose.Y += .033f*MathF.Sin(phase*.49f);
+        frame.Pose.W *= Math.Min(1, aspect * (frame.Viewport.Z == 0 ? .51f : .30f));
+        float level = follower?.Level is byte envelope ? envelope / 100f : motion ? .67f+.33f*MathF.Cos(phase*3) : 1;
+        frame.Output = new(level, motion ? 1 : 0, phase, view == View.Settings ? .72f : 1);
+    }
+
+#if STORM_PREVIEW
+    [DllImport("StormScene", ExactSpelling = true)]
+    private static extern int CaptureScene([In] Vertex[] vertices, int count, in Frame values,
+        int width, int height, [Out] byte[] pixels, int bytes);
+
+    public ImageSource Capture(CardModel model)
+    {
+        size = ((int)panel.ActualWidth, (int)panel.ActualHeight, 1);
+        PrepareFrame(1, 0);
+        var pixels = new byte[checked(size.Width * size.Height * 4)];
+        Marshal.ThrowExceptionForHR(CaptureScene(model.Vertices, model.Count, in frame,
+            size.Width, size.Height, pixels, pixels.Length));
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(size.Width, size.Height);
+        using var stream = bitmap.PixelBuffer.AsStream();
+        stream.Write(pixels);
+        bitmap.Invalidate();
+        return bitmap;
+    }
+#endif
 
     private void Stop()
     {
