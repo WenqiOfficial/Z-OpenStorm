@@ -81,6 +81,8 @@ public sealed partial class MainWindow
         bool available = CanProfile && !busy;
         bool enabled = available && !profileLoadError;
         bool hasProfile = SelectedProfile != null;
+        ProfileLayout.Visibility = RulesPanel.Visibility = ShowWhen(profiles.Profiles.Length > 0);
+        RuleActions.Visibility = RuleList.Visibility = ShowWhen(profiles.Rules.Length > 0);
         SaveProfileButton.IsEnabled = enabled;
         ApplyProfileButton.IsEnabled = ProfileActions.IsEnabled = enabled && hasProfile;
         AddRuleButton.IsEnabled = enabled && profiles.Profiles.Length > 0;
@@ -109,7 +111,7 @@ public sealed partial class MainWindow
         UpdateScene();
         ProfileColors.Children.Clear();
         ProfileTitle.Text = profile?.Name ?? "方案详情";
-        if (profile == null) { ProfileDetails.Text = ""; return; }
+        if (profile == null) { ProfileDetails.Text = ProfileControls.Text = ""; return; }
         foreach (var zone in profile.Zones)
         {
             var swatch = new Border
@@ -124,7 +126,23 @@ public sealed partial class MainWindow
         var lines = profile.Zones.Select(zone =>
             $"{(zone.Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(zone.Key)}   {zone.Style.Color}   {zone.Style.Brightness}%   {EffectName(zone.Style.Mode)}");
         if (profile.Power is { } power) lines = new[] { power ? "整卡灯光开" : "整卡灯光关" }.Concat(lines);
-        ProfileDetails.Text = string.Join('\n', lines.Concat(ControlDetails(profile)));
+        ProfileDetails.Text = string.Join('\n', lines);
+        ProfileControls.Text = string.Join('\n', ControlDetails(profile));
+        ProfileDetails.Visibility = ShowWhen(profile.HasLighting);
+        ProfileControls.Visibility = ShowWhen(profile.HasControls);
+        ProfileColors.Visibility = ShowWhen(profile.Zones.Length > 0);
+        ArrangeSummary();
+    }
+
+    private void LayoutSummary(object sender, SizeChangedEventArgs args) => ArrangeSummary();
+
+    private void ArrangeSummary()
+    {
+        bool split = ProfileSummary.ActualWidth >= 540 && ProfileDetails.Text.Length > 0 && ProfileControls.Text.Length > 0;
+        Grid.SetColumn(ProfileControls, split ? 1 : 0);
+        Grid.SetRow(ProfileControls, split ? 0 : 1);
+        Grid.SetColumnSpan(ProfileControls, split ? 1 : 2);
+        Grid.SetColumnSpan(ProfileDetails, split ? 1 : 2);
     }
 
     private static IEnumerable<string> ControlDetails(LightingProfile profile)
@@ -148,9 +166,9 @@ public sealed partial class MainWindow
         var name = active == null ? "" : active.Matches(records, currentTuning, currentCooling)
             ? active.Name : $"{active.Name} · 已修改";
         var text = name.Length == 0 ? mode : $"{name}  ·  {mode}";
-        HomeProfile.Text = profileFault || paused || active != null || profiles.Automatic ? text : "设备方案";
-        ToolTipService.SetToolTip(QuickProfiles, HomeProfile.Text);
-        ProfileState.Text = text;
+        HomeProfile.Text = profileFault || paused ? mode : name.Length > 0 ? name : "设备方案";
+        ToolTipService.SetToolTip(QuickProfiles, text);
+        ProfileState.Text = profiles.Profiles.Length == 0 && !profileLoadError ? "尚未保存设备方案" : text;
     }
 
     private void BuildProfileMenu(object sender, object args)

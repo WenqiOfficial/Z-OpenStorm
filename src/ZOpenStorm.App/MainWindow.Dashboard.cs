@@ -161,7 +161,7 @@ public sealed partial class MainWindow
     {
         selectedMetric = 1;
         Navigation.SelectedItem = PerformanceNav;
-        DispatcherQueue.TryEnqueue(() => FanHeading.StartBringIntoView());
+        DispatcherQueue.TryEnqueue(() => ThermalPanel.StartBringIntoView());
     }
     private void OpenLighting(object sender, RoutedEventArgs args) => Navigation.SelectedItem = LightingNav;
     private void OpenProfiles(object sender, RoutedEventArgs args) => Navigation.SelectedItem = ProfilesNav;
@@ -242,7 +242,7 @@ public sealed partial class MainWindow
         }
         var metrics = reading.Performance;
         HomeFanEmpty.Visibility = ShowWhen(fanRows.Count == 0);
-        HomeGpu.Text = session?.Identity.Name ?? "—";
+        HomeGpu.Text = session == null ? "—" : $"PCI   {session.Identity.Pci}";
         var state = reading.PState is int pstate ? $"P{pstate}" : "—";
         HomeDeviceDetail.Text = session == null ? "—" :
             $"显存   {Memory(metrics?.MemoryUsedBytes)} / {Memory(metrics?.MemoryTotalBytes)}\n驱动   {session.Identity.Driver}     ·     性能状态   {state}";

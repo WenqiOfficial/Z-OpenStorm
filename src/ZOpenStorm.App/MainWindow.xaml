@@ -1,7 +1,7 @@
 <Window x:Class="ZOpenStorm.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Z-OpenStorm">
-    <Grid x:Name="Root" RequestedTheme="Dark" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Grid x:Name="Root" RequestedTheme="Dark" Background="{ThemeResource StormSurface}">
         <NavigationView x:Name="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="True"
                         PaneDisplayMode="Auto" OpenPaneLength="192" CompactModeThresholdWidth="700"
                         ExpandedModeThresholdWidth="1040" SelectionChanged="Navigate">
@@ -70,8 +70,8 @@
                                     <TextBlock x:Name="StageTitle" Foreground="White" FontSize="31" FontWeight="SemiBold" MaxWidth="264" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock x:Name="StageContext" Foreground="#B6C7DB" MaxWidth="262" TextTrimming="CharacterEllipsis"/>
                                     <StackPanel x:Name="StageActions" Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
-                                        <Button Content="性能调校" Style="{StaticResource StormAction}" Click="OpenPerformance"/>
-                                        <Button Content="风扇控制" Click="OpenFans" RequestedTheme="Dark"/>
+                                        <Button x:Name="TuneShortcut" Content="性能调校" Style="{StaticResource StormAction}" Click="OpenPerformance"/>
+                                        <Button x:Name="FanShortcut" Content="风扇控制" Click="OpenFans" RequestedTheme="Dark"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>
@@ -145,17 +145,13 @@
                         </StackPanel>
                         <ContentControl x:Name="LightingPage" Visibility="Collapsed" HorizontalContentAlignment="Stretch" IsTabStop="False">
                             <StackPanel Spacing="12">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <ComboBox x:Name="BankBox" AutomationProperties.Name="编辑方案" SelectionChanged="SelectBank" SelectedIndex="1">
-                                        <ComboBoxItem Content="待机方案"/><ComboBoxItem Content="负载方案"/>
-                                    </ComboBox>
-                                    <ToggleSwitch x:Name="PowerSwitch" Grid.Column="1" AutomationProperties.Name="整卡灯光" OnContent="整卡灯光" OffContent="整卡灯光" Toggled="TogglePower"/>
-                                </Grid>
                                 <Grid x:Name="LightingLayout" ColumnSpacing="12" RowSpacing="12" SizeChanged="LayoutLighting">
                                     <Border x:Name="ZonePanel" Style="{StaticResource PanelCard}">
                                         <StackPanel Spacing="10">
-                                            <TextBlock Text="灯区" Style="{StaticResource ModuleTitle}"/>
+                                            <ToggleSwitch x:Name="PowerSwitch" AutomationProperties.Name="整卡灯光" OnContent="整卡灯光" OffContent="整卡灯光" Toggled="TogglePower"/>
+                                            <ComboBox x:Name="BankBox" HorizontalAlignment="Stretch" AutomationProperties.Name="编辑方案" SelectionChanged="SelectBank" SelectedIndex="1">
+                                                <ComboBoxItem Content="待机方案"/><ComboBoxItem Content="负载方案"/>
+                                            </ComboBox>
                                             <RadioButtons x:Name="ZoneChoices" SelectedIndex="0" SelectionChanged="SelectZone" AutomationProperties.Name="灯区">
                                                 <RadioButton x:Name="LogoButton" MinHeight="40"><StackPanel Orientation="Horizontal" Spacing="8"><Border x:Name="LogoColor" Width="14" Height="14" CornerRadius="3"/><TextBlock x:Name="LogoLabel" Text="Logo"/></StackPanel></RadioButton>
                                                 <RadioButton x:Name="RingButton" MinHeight="40"><StackPanel Orientation="Horizontal" Spacing="8"><Border x:Name="RingColor" Width="14" Height="14" CornerRadius="3"/><TextBlock x:Name="RingLabel" Text="顶部风扇圈"/></StackPanel></RadioButton>
@@ -163,8 +159,11 @@
                                         </StackPanel>
                                     </Border>
                                     <Border x:Name="LightEditor" Style="{StaticResource PanelCard}">
-                                        <StackPanel Spacing="14">
-                                            <TextBlock x:Name="ZoneTitle" Text="Logo" Style="{StaticResource ModuleTitle}"/>
+                                        <StackPanel Spacing="10">
+                                            <Grid>
+                                                <TextBlock x:Name="ZoneTitle" Text="Logo" Style="{StaticResource ModuleTitle}"/>
+                                                <Button Content="熄灭此区" Style="{ThemeResource SubtleButtonStyle}" HorizontalAlignment="Right" Click="Darken"/>
+                                            </Grid>
                                             <Grid ColumnSpacing="10">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                                 <Button x:Name="SwatchButton" VerticalAlignment="Bottom" Width="48" Height="34" AutomationProperties.Name="选择区域颜色">
@@ -190,7 +189,7 @@
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <Button x:Name="ApplyButton" Content="应用" Style="{StaticResource StormAction}" Click="Apply"/>
                                                 <Button x:Name="UndoButton" Content="撤销" Click="Undo"/>
-                                                <Button Content="熄灭此区" Click="Darken"/>
+                                                <Button x:Name="DiscardLightButton" Content="放弃草稿" Click="DiscardLights"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -201,11 +200,16 @@
                                             <ComboBox x:Name="PresetBox" MaxWidth="200" PlaceholderText="选择预设" AutomationProperties.Name="灯光预设" DisplayMemberPath="Name" SelectionChanged="ChoosePreset"/>
                                             <Button Content="保存预设" Click="SavePreset"/>
                                         </StackPanel>
-                                        <Button x:Name="OutputButton" Content="输出此方案" Click="SelectOutput"/>
-                                        <ToggleSwitch x:Name="LoadSwitch" Header="跟随显卡负载" Toggled="ChangeFollowing"/>
-                                        <ToggleSwitch x:Name="MusicSwitch" Header="音乐跟随" Toggled="ChangeFollowing"/>
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            <ToggleSwitch x:Name="LoadSwitch" Header="跟随显卡负载" Toggled="ChangeFollowing"/>
+                                            <ToggleSwitch x:Name="MusicSwitch" Grid.Column="1" Header="音乐跟随" Toggled="ChangeFollowing"/>
+                                        </Grid>
                                         <TextBlock x:Name="FollowStatus" TextWrapping="Wrap"/>
-                                        <Button x:Name="TrayButton" Content="收起到托盘" Click="HideToTray"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="OutputButton" Content="输出此方案" Click="SelectOutput"/>
+                                            <Button x:Name="TrayButton" Content="收起到托盘" Click="HideToTray"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Expander>
                             </StackPanel>
@@ -260,7 +264,7 @@
                         <StackPanel x:Name="ProfilesPage" Visibility="Collapsed" Spacing="12">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock x:Name="ProfileState" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="ProfileState" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                 <Button x:Name="SaveProfileButton" Grid.Column="1" Content="保存当前方案…" Style="{StaticResource StormAction}" Click="SaveProfile"/>
                             </Grid>
                             <Grid x:Name="ProfileLayout" ColumnSpacing="12" RowSpacing="12" SizeChanged="LayoutProfiles">
@@ -274,7 +278,12 @@
                                     <StackPanel Spacing="12">
                                         <TextBlock x:Name="ProfileTitle" Text="方案详情" Style="{StaticResource ModuleTitle}" TextWrapping="Wrap"/>
                                         <StackPanel x:Name="ProfileColors" Orientation="Horizontal" Spacing="6"/>
-                                        <TextBlock x:Name="ProfileDetails" LineHeight="23" TextWrapping="Wrap"/>
+                                        <Grid x:Name="ProfileSummary" ColumnSpacing="12" SizeChanged="LayoutSummary">
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <TextBlock x:Name="ProfileDetails" LineHeight="23" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="ProfileControls" LineHeight="23" TextWrapping="Wrap"/>
+                                        </Grid>
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button x:Name="ApplyProfileButton" Content="应用" Style="{StaticResource StormAction}" Click="ApplyProfile"/>
                                             <Button x:Name="ProfileActions" Content="更多">
@@ -289,15 +298,17 @@
                                     </StackPanel>
                                 </Border>
                             </Grid>
-                            <Border Style="{StaticResource PanelCard}">
+                            <Border x:Name="RulesPanel" Style="{StaticResource PanelCard}">
                                 <StackPanel Spacing="10">
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <TextBlock Text="程序规则" Style="{StaticResource ModuleTitle}" VerticalAlignment="Center"/>
                                         <Button x:Name="AddRuleButton" Grid.Column="1" Content="添加程序…" Click="AddProgramRule"/>
                                     </Grid>
-                                    <ToggleSwitch x:Name="AutomaticSwitch" Header="自动切换" Toggled="ChangeAutomatic"/>
-                                    <Button x:Name="ResumeAutomaticButton" Content="恢复自动" Click="ResumeAutomatic"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <ToggleSwitch x:Name="AutomaticSwitch" OnContent="自动切换" OffContent="自动切换" AutomationProperties.Name="自动切换" Toggled="ChangeAutomatic"/>
+                                        <Button x:Name="ResumeAutomaticButton" Content="恢复自动" Click="ResumeAutomatic"/>
+                                    </StackPanel>
                                     <ListView x:Name="RuleList" DisplayMemberPath="Label" MaxHeight="250" SelectionChanged="SelectRule" CanDragItems="False" AutomationProperties.Name="程序规则"/>
                                     <ContentControl x:Name="RuleActions" HorizontalContentAlignment="Stretch" IsTabStop="False">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -310,16 +321,23 @@
                         </StackPanel>
                         <StackPanel x:Name="DevicePage" Visibility="Collapsed" Spacing="12">
                             <Expander Header="常规" IsExpanded="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                                <StackPanel Spacing="10">
-                                    <ComboBox x:Name="ThemeChoice" Header="主题" SelectionChanged="ChangePreferences">
+                                <StackPanel Spacing="12">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <ComboBox x:Name="ThemeChoice" Header="主题" SelectionChanged="ChangePreferences">
                                         <ComboBoxItem Content="跟随系统"/><ComboBoxItem Content="浅色"/><ComboBoxItem Content="极夜冰蓝"/><ComboBoxItem Content="曜石黑红"/>
-                                    </ComboBox>
-                                    <ToggleSwitch x:Name="MotionSwitch" Header="减少动态效果" Toggled="ChangePreferences"/>
-                                    <ToggleSwitch x:Name="LoginSwitch" Header="登录时启动" Toggled="ChangeLogin"/>
-                                    <ToggleSwitch x:Name="MinimizedSwitch" Header="启动时最小化" Toggled="ChangePreferences"/>
-                                    <ToggleSwitch x:Name="CloseToTraySwitch" Header="关闭时收起到托盘" Toggled="ChangePreferences"/>
-                                    <Button x:Name="BackgroundButton" Content="暂停后台任务" Click="ChangeBackground"/>
-                                    <Button Content="收起到托盘" Click="HideToTray"/><Button Content="退出应用" Click="ExitApplication"/>
+                                        </ComboBox>
+                                        <ToggleSwitch x:Name="MotionSwitch" Grid.Column="1" Header="减少动态效果" Toggled="ChangePreferences"/>
+                                        <ToggleSwitch x:Name="LoginSwitch" Grid.Row="1" Header="登录时启动" Toggled="ChangeLogin"/>
+                                        <ToggleSwitch x:Name="MinimizedSwitch" Grid.Row="1" Grid.Column="1" Header="启动时最小化" Toggled="ChangePreferences"/>
+                                        <ToggleSwitch x:Name="CloseToTraySwitch" Grid.Row="2" Header="关闭时收起到托盘" Toggled="ChangePreferences"/>
+                                        <Button x:Name="BackgroundButton" Grid.Row="2" Grid.Column="1" Content="暂停后台任务" Click="ChangeBackground"/>
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="收起到托盘" Click="HideToTray"/>
+                                        <Button Content="退出应用" Click="ExitApplication"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Expander>
                             <Expander x:Name="LightingSettings" Header="灯光" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">

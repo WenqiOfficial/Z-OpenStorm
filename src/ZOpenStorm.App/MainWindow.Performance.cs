@@ -170,7 +170,7 @@ public sealed partial class MainWindow
 
     private readonly Dictionary<TuningParameter, NumberBox> tuningInputs = [];
 
-    private bool HasTuningDraft => tuningInputs.Any(item => !double.IsFinite(item.Value.Value)) ||
+    private bool HasTuningDraft => tuningInputs.Values.Any(input => !double.IsFinite(input.Value)) ||
         currentTuning.Any(range => ProposedValue(range) != range.Current);
 
     private int ProposedValue(TuningRange range) =>
@@ -216,10 +216,13 @@ public sealed partial class MainWindow
             bool sync = false;
             editor.ValueChanged += (_, _) =>
             {
+                if (sync) return;
                 if (double.IsFinite(editor.Value))
                 {
+                    double target = ProposedValue(range) / (double)scale;
                     sync = true;
-                    slider.Value = editor.Value;
+                    if (editor.Value != target) editor.Value = target;
+                    slider.Value = target;
                     sync = false;
                 }
                 UpdateTuningActions();

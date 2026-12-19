@@ -20,6 +20,24 @@ public sealed partial class MainWindow
     private string ModelFolder => Path.Combine(settingsRoot, "Models");
     private bool Red => preferences.Theme == 3;
     private SolidColorBrush Accent => (SolidColorBrush)Application.Current.Resources["StormAccent"];
+    private readonly SolidColorBrush hoverAccent = new() { Opacity = .90 };
+    private readonly SolidColorBrush pressedAccent = new() { Opacity = .80 };
+
+    private void ConfigureControlColors()
+    {
+        Root.ActualThemeChanged += (_, _) => ApplyPalette();
+        if (accessibility.HighContrast) return;
+        var colors = Root.Resources;
+        foreach (var key in new[] { "SliderThumbBackground", "SliderTrackValueFill", "AccentButtonBackground",
+            "RadioButtonOuterEllipseCheckedFill", "RadioButtonOuterEllipseCheckedStroke", "ToggleSwitchFillOn", "ToggleSwitchStrokeOn" })
+        {
+            colors[key] = Accent;
+            colors[key + "PointerOver"] = hoverAccent;
+            colors[key + "Pressed"] = pressedAccent;
+        }
+        colors["NavigationViewSelectionIndicatorForeground"] = Accent;
+        colors["ListViewItemSelectionIndicatorBrush"] = Accent;
+    }
 
     private void ApplyPalette()
     {
@@ -27,6 +45,7 @@ public sealed partial class MainWindow
         var tint = Red ? Color.FromArgb(255, 255, 78, 86) : light
             ? Color.FromArgb(255, 0, 101, 147) : Color.FromArgb(255, 88, 213, 250);
         Accent.Color = accessibility.HighContrast ? uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent) : tint;
+        hoverAccent.Color = pressedAccent.Color = Accent.Color;
         var title = AppWindow.TitleBar;
         if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
         {
@@ -37,14 +56,21 @@ public sealed partial class MainWindow
         UpdateScene();
     }
 
+    private string? DeviceName => session?.Identity.Name.Replace("NVIDIA GeForce ", "").Replace(" · 演示", "");
+
+    private void SetStageIdentity()
+    {
+        StageTitle.Text = DeviceName ?? "Z-OpenStorm";
+        StageSeries.Text = session?.Identity.IsBaselineBoard == true ? "ZOTAC   /   至尊 PLUS OC" : "Z-OPENSTORM";
+    }
+
     private async Task LoadScene()
     {
         int request = ++modelRequest;
         stage?.Dispose();
         ModelPanel.Visibility = Visibility.Collapsed;
         RestoreModelButton.IsEnabled = false;
-        StageTitle.Text = session?.Identity.Name.Replace("NVIDIA GeForce ", "").Replace(" · 演示", "") ?? "Z-OpenStorm";
-        StageSeries.Text = session?.Identity.IsBaselineBoard == true ? "ZOTAC   /   至尊 PLUS OC" : "Z-OPENSTORM";
+        SetStageIdentity();
         ArrangeScene();
         if (session == null) return;
         string key = CardModel.BoardKey(session.Identity);
@@ -111,6 +137,9 @@ public sealed partial class MainWindow
         Stage.Height = home || page == LightingNav ? 214 : performance ? 164 : 136;
         StageText.Visibility = ShowWhen(!performance && (wide || ModelPanel.Visibility != Visibility.Visible));
         StageActions.Visibility = ShowWhen(home);
+        TuneShortcut.Content = currentTuning.Length == 0 ? "性能趋势" : "性能调校";
+        FanShortcut.Content = CoolingPanel.Visibility == Visibility.Visible ? "风扇控制" : "风扇转速";
+        FanShortcut.Visibility = ThermalPanel.Visibility;
         PerformanceGraph.Visibility = ShowWhen(performance);
         Grid.SetColumnSpan(PerformanceGraph, beside ? 1 : 2);
         Grid.SetRow(PerformanceGraph, !beside && Stage.Visibility == Visibility.Visible ? 1 : 0);

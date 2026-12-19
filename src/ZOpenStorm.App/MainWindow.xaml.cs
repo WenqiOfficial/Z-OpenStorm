@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
                 ?? Path.Combine(Path.GetTempPath(), "Z-OpenStorm", Guid.NewGuid().ToString("N"))
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Z-OpenStorm");
         InitializeComponent();
+        ConfigureControlColors();
         CreateInstruments();
         ModeBox.ItemsSource = ZoneStyle.Effects;
         Title = demo ? "Z-OpenStorm · 演示设备" : "Z-OpenStorm";
@@ -220,13 +221,14 @@ public sealed partial class MainWindow : Window
         DeviceBox.IsEnabled = discovery.Devices.Count > 1 && !busy;
         DeviceBox.Visibility = ShowWhen(discovery.Devices.Count > 1);
         DeviceBadge.Visibility = ShowWhen(discovery.Devices.Count <= 1);
-        DeviceBadge.Text = session?.Identity.Name ?? "未检测到显卡";
+        DeviceBadge.Text = DeviceName ?? "未检测到显卡";
         DetectButton.IsEnabled = !busy;
         TuningPanel.IsHitTestVisible = CoolingPanel.IsHitTestVisible = !busy;
         ExportButton.IsEnabled = !busy;
         ImportModelButton.IsEnabled = !busy && session != null;
         RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup;
         UndoButton.IsEnabled = lighting && !busy && session!.CanUndo;
+        DiscardLightButton.IsEnabled = lighting && !busy && HasLightingDraft;
         ApplyButton.IsEnabled = lighting && !busy && records[0].Power && drafts.Count > 0 &&
             ParseColor(HexBox.Text) != null && ModeBox.SelectedIndex >= 0;
         HomeApplyButton.IsEnabled = ApplyButton.IsEnabled;
@@ -359,6 +361,7 @@ public sealed partial class MainWindow : Window
         if (color == null || ModeBox.SelectedIndex < 0)
         {
             ApplyButton.IsEnabled = HomeApplyButton.IsEnabled = false;
+            DiscardLightButton.IsEnabled = true;
             Status.Text = color == null ? "请输入 #RRGGBB 颜色值" : "请选择灯效";
             return;
         }
@@ -386,6 +389,12 @@ public sealed partial class MainWindow : Window
         if (!syncing && HexBox != null && records.Length > 0) HexBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
     }
     private void Darken(object sender, RoutedEventArgs args) => Brightness.Value = 0;
+    private void DiscardLights(object sender, RoutedEventArgs args)
+    {
+        drafts.Clear();
+        PaintEditor();
+        Status.Text = "";
+    }
     private async Task UpdateRecords(Func<ZoneRecord[]> operation, string message, bool discardDrafts = true, bool editLighting = true)
     {
         if (session == null) return;
