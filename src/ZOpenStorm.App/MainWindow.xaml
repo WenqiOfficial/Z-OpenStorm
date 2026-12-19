@@ -17,7 +17,7 @@
                 <NavigationViewItem x:Name="PerformanceNav" Content="性能"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;"/></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem x:Name="ProfilesNav" Content="配置"><NavigationViewItem.Icon><FontIcon Glyph="&#xE8F1;"/></NavigationViewItem.Icon></NavigationViewItem>
             </NavigationView.MenuItems>
-            <Grid>
+            <Grid Background="{ThemeResource StormSurface}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -53,14 +53,14 @@
                     </StackPanel>
                 </Grid>
                 <Border x:Name="InstrumentBar" Grid.Row="1" MaxWidth="1280" Margin="20,0,20,0" Padding="3"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="9"
+                        Background="{ThemeResource StormPanel}" CornerRadius="9"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                     <Grid x:Name="Instruments" ColumnSpacing="2" RowSpacing="2" SizeChanged="LayoutInstruments"/>
                 </Border>
-                <InfoBar x:Name="Notice" Grid.Row="2" IsClosable="True" Severity="Warning" Margin="20,8,20,0"/>
+                <InfoBar x:Name="Notice" Grid.Row="2" IsClosable="True" Severity="Warning" Margin="20,0,20,0"/>
                 <ScrollViewer x:Name="PageScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
                     <StackPanel x:Name="PageGrid" MaxWidth="1320" Padding="20,12,20,20" Spacing="12">
-                        <Grid x:Name="SceneLayout" RowSpacing="12" SizeChanged="LayoutScene">
+                        <Grid x:Name="SceneLayout" SizeChanged="LayoutScene">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="38*"/><ColumnDefinition Width="62*"/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <Grid x:Name="Stage" Grid.ColumnSpan="2" Height="214" CornerRadius="10" SizeChanged="StageSizeChanged" Background="#101922">
@@ -144,7 +144,7 @@
                             </Grid>
                         </StackPanel>
                         <ContentControl x:Name="LightingPage" Visibility="Collapsed" HorizontalContentAlignment="Stretch" IsTabStop="False">
-                            <StackPanel Spacing="16">
+                            <StackPanel Spacing="12">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <ComboBox x:Name="BankBox" AutomationProperties.Name="编辑方案" SelectionChanged="SelectBank" SelectedIndex="1">
@@ -152,7 +152,7 @@
                                     </ComboBox>
                                     <ToggleSwitch x:Name="PowerSwitch" Grid.Column="1" AutomationProperties.Name="整卡灯光" OnContent="整卡灯光" OffContent="整卡灯光" Toggled="TogglePower"/>
                                 </Grid>
-                                <Grid x:Name="LightingLayout" ColumnSpacing="16" RowSpacing="16" SizeChanged="LayoutLighting">
+                                <Grid x:Name="LightingLayout" ColumnSpacing="12" RowSpacing="12" SizeChanged="LayoutLighting">
                                     <Border x:Name="ZonePanel" Style="{StaticResource PanelCard}">
                                         <StackPanel Spacing="10">
                                             <TextBlock Text="灯区" Style="{StaticResource ModuleTitle}"/>
@@ -210,49 +210,60 @@
                                 </Expander>
                             </StackPanel>
                         </ContentControl>
-                        <StackPanel x:Name="FansPage" Visibility="Collapsed" Spacing="12">
-                            <TextBlock x:Name="FanHeading" Text="风扇通道" Style="{StaticResource ModuleTitle}"/>
-                            <StackPanel x:Name="FanRows" Spacing="8"/>
-                            <Border x:Name="CoolingPanel" Visibility="Collapsed" Style="{StaticResource PanelCard}">
+                        <Grid x:Name="FansPage" Visibility="Collapsed" ColumnSpacing="12" RowSpacing="12" SizeChanged="LayoutPerformance">
+                            <Border x:Name="TuningPanel" Style="{StaticResource PanelCard}" Visibility="Collapsed" VerticalAlignment="Top">
                                 <StackPanel Spacing="12">
-                                    <TextBlock Text="散热策略" Style="{StaticResource ModuleTitle}"/>
-                                    <StackPanel Orientation="Horizontal" Spacing="12">
-                                        <ComboBox x:Name="CoolingChannel" AutomationProperties.Name="风扇控制器" SelectionChanged="ShowCooling"/>
-                                        <ComboBox x:Name="CoolingMode" SelectedIndex="0" AutomationProperties.Name="调速方式" SelectionChanged="ShowCooling">
-                                            <ComboBoxItem Content="驱动自动"/><ComboBoxItem Content="固定转速"/><ComboBoxItem Content="温度曲线"/>
-                                        </ComboBox>
-                                    </StackPanel>
-                                    <Grid x:Name="FixedFan" ColumnSpacing="14" Visibility="Collapsed">
-                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <Slider x:Name="FanDuty" Foreground="{StaticResource StormAccent}" ValueChanged="DutyChanged" AutomationProperties.Name="占空比"/>
-                                        <TextBlock x:Name="DutyValue" Grid.Column="1" VerticalAlignment="Center" FontSize="20"/>
+                                    <Grid>
+                                        <TextBlock Text="性能调整" Style="{StaticResource ModuleTitle}"/>
+                                        <Button HorizontalAlignment="Right" Content="恢复初值" Click="InitialTuning" Style="{ThemeResource SubtleButtonStyle}"/>
                                     </Grid>
-                                    <StackPanel x:Name="CurvePanel" Spacing="8" Visibility="Collapsed">
-                                        <Canvas x:Name="CurveChart" Height="92" SizeChanged="ResizeCoolingChart"
-                                                AutomationProperties.Name="温度与风扇占空比曲线"/>
-                                        <Grid x:Name="CurveEditor" ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <StackPanel x:Name="TuningRows" Spacing="8"/>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="PendingTuning" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource StormAccent}"/>
+                                        <Button x:Name="CancelTuningButton" Content="取消" Grid.Column="1" Click="CancelTuning"/>
+                                        <Button x:Name="ApplyTuningButton" Content="应用调整" Grid.Column="2" Style="{StaticResource StormAction}" Click="ApplyTuning"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="ThermalPanel" Style="{StaticResource PanelCard}" VerticalAlignment="Top">
+                                <StackPanel Spacing="12">
+                                    <TextBlock x:Name="FanHeading" Text="风扇与散热" Style="{StaticResource ModuleTitle}"/>
+                                    <StackPanel x:Name="FanRows" Spacing="10"/>
+                                    <StackPanel x:Name="CoolingPanel" Visibility="Collapsed" Spacing="10">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="CoolingChannel" HorizontalAlignment="Stretch" AutomationProperties.Name="风扇控制器" SelectionChanged="ShowCooling"/>
+                                            <ComboBox x:Name="CoolingMode" HorizontalAlignment="Stretch" Grid.Column="1" SelectedIndex="0" AutomationProperties.Name="调速方式" SelectionChanged="ShowCooling">
+                                                <ComboBoxItem Content="驱动自动"/><ComboBoxItem Content="固定占空比"/><ComboBoxItem Content="温度曲线"/>
+                                            </ComboBox>
                                         </Grid>
-                                        <TextBlock x:Name="CurveHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        <Grid x:Name="FixedFan" ColumnSpacing="14" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <Slider x:Name="FanDuty" Foreground="{StaticResource StormAccent}" ValueChanged="DutyChanged" AutomationProperties.Name="占空比"/>
+                                            <TextBlock x:Name="DutyValue" Grid.Column="1" VerticalAlignment="Center" FontSize="20"/>
+                                        </Grid>
+                                        <StackPanel x:Name="CurvePanel" Spacing="8" Visibility="Collapsed">
+                                            <Canvas x:Name="CurveChart" Height="72" SizeChanged="ResizeCoolingChart"
+                                                    AutomationProperties.Name="温度与风扇占空比曲线"/>
+                                            <Grid x:Name="CurveEditor" ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            </Grid>
+                                            <TextBlock x:Name="CurveHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="FanState" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        <Button x:Name="ApplyFanButton" Content="应用散热策略" Style="{StaticResource StormAction}" Click="ApplyCooling"/>
                                     </StackPanel>
-                                    <TextBlock x:Name="FanState" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                    <Button x:Name="ApplyFanButton" Content="应用散热策略" Style="{StaticResource StormAction}" Click="ApplyCooling"/>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="TuningPanel" Style="{StaticResource PanelCard}" Visibility="Collapsed">
-                                <StackPanel Spacing="16">
-                                    <TextBlock Text="性能调整" Style="{StaticResource ModuleTitle}"/>
-                                    <StackPanel x:Name="TuningRows" Spacing="16"/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                        <StackPanel x:Name="ProfilesPage" Visibility="Collapsed" Spacing="16">
+                        </Grid>
+                        <StackPanel x:Name="ProfilesPage" Visibility="Collapsed" Spacing="12">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="ProfileState" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 <Button x:Name="SaveProfileButton" Grid.Column="1" Content="保存当前方案…" Style="{StaticResource StormAction}" Click="SaveProfile"/>
                             </Grid>
-                            <Grid x:Name="ProfileLayout" ColumnSpacing="16" RowSpacing="16" SizeChanged="LayoutProfiles">
+                            <Grid x:Name="ProfileLayout" ColumnSpacing="12" RowSpacing="12" SizeChanged="LayoutProfiles">
                                 <Border x:Name="ProfileListPanel" Style="{StaticResource PanelCard}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="设备方案" Style="{StaticResource ModuleTitle}"/>
@@ -297,7 +308,7 @@
                                 </StackPanel>
                             </Border>
                         </StackPanel>
-                        <StackPanel x:Name="DevicePage" Visibility="Collapsed" Spacing="16">
+                        <StackPanel x:Name="DevicePage" Visibility="Collapsed" Spacing="12">
                             <Expander Header="常规" IsExpanded="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <StackPanel Spacing="10">
                                     <ComboBox x:Name="ThemeChoice" Header="主题" SelectionChanged="ChangePreferences">

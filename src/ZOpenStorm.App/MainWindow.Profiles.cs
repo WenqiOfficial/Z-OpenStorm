@@ -206,7 +206,7 @@ public sealed partial class MainWindow
     private async void SaveProfile(object sender, RoutedEventArgs args) => await Work(async () =>
     {
         var lighting = new CheckBox { Content = "灯光", IsEnabled = records.Length == 6, IsChecked = records.Length == 6 };
-        var tuning = new CheckBox { Content = "性能参数", IsEnabled = currentTuning.Length > 0 };
+        var tuning = new CheckBox { Content = HasTuningDraft ? "性能参数（已应用）" : "性能参数", IsEnabled = currentTuning.Length > 0 };
         var cooling = new CheckBox { Content = "散热策略", IsEnabled = session?.Fans != null };
         var name = await AskName("保存已应用的设置", "", lighting, tuning, cooling);
         if (name == null || session is not { } current) return;
@@ -226,7 +226,7 @@ public sealed partial class MainWindow
             !await Confirm("允许程序规则应用这些设置？", string.Join('\n', ControlDetails(saved)), "保存")) return;
         PersistProfiles(profiles with { Profiles = [.. profiles.Profiles, saved], DefaultId = profiles.DefaultId ?? saved.Id });
         if (captureLighting) { records = actual; PaintEditor(); }
-        if (captureTuning) ShowTuning(ranges);
+        if (captureTuning && !HasTuningDraft) ShowTuning(ranges);
         if (schedules != null) { currentCooling = schedules; DisplayCooling(); }
         activeProfile = saved.Id;
         RefreshProfiles(saved.Id);
@@ -241,8 +241,9 @@ public sealed partial class MainWindow
     private async Task ActivateProfile(LightingProfile selected)
     {
         if (session == null) return;
-        if (selected.HasControls && !await Confirm($"应用「{selected.Name}」？",
-            string.Join('\n', ControlDetails(selected)), "应用")) return;
+        var details = string.Join('\n', ControlDetails(selected));
+        if (selected.Tuning.Length > 0 && HasTuningDraft) details += "\n将替换待应用的性能调整。";
+        if (selected.HasControls && !await Confirm($"应用「{selected.Name}」？", details, "应用")) return;
         if (selected.HasLighting && HasLightingDraft)
         {
             var dialog = new ContentDialog
@@ -306,14 +307,14 @@ public sealed partial class MainWindow
 
     private async Task CheckAutomaticProfile()
     {
-        if (closed || busy || checkingProfiles || paused || profileFault || profileLoadError || HasLightingDraft ||
+        if (closed || busy || checkingProfiles || paused || profileFault || profileLoadError || HasLightingDraft || HasTuningDraft ||
             !profiles.Automatic || profiles.ManualId.HasValue || !CanProfile || session is not { } current) return;
         checkingProfiles = true;
         try
         {
             var snapshot = profiles;
             var choice = await Task.Run(() => DeviceCatalog.AutomaticTarget(snapshot));
-            if (closed || busy || paused || HasLightingDraft || session != current || profiles != snapshot ||
+            if (closed || busy || paused || HasLightingDraft || HasTuningDraft || session != current || profiles != snapshot ||
                 (automaticEvaluated && automaticTarget == choice)) return;
             if (choice is not { } id) { automaticEvaluated = true; automaticTarget = null; return; }
             if (current.RecoveryPending)

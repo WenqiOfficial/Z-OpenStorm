@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Shapes;
@@ -33,7 +34,7 @@ public sealed partial class MainWindow
         {
             var input = new NumberBox
             {
-                Header = $"{CurveTemperatures[i]} °C · %", Minimum = limits.MinPercent, Maximum = limits.MaxPercent,
+                Header = $"{CurveTemperatures[i]} °C", Minimum = limits.MinPercent, Maximum = limits.MaxPercent,
                 Value = Math.Clamp(defaults[i], limits.MinPercent, limits.MaxPercent),
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
             };
@@ -42,6 +43,7 @@ public sealed partial class MainWindow
             CurveEditor.Children.Add(input);
         }
         DisplayCooling();
+        ArrangePerformance();
     }
 
     private static string CoolingText(CurvePoint[] points) => points.Length switch
@@ -59,7 +61,7 @@ public sealed partial class MainWindow
         if (points.Length == 1) FanDuty.Value = points[0].DutyPercent;
         if (points.Length == CurveTemperatures.Count)
             for (int i = 0; i < points.Length; i++) ((NumberBox)CurveEditor.Children[i]).Value = points[i].DutyPercent;
-        FanState.Text = CoolingText(points);
+        FanState.Text = $"当前   {CoolingText(points)}";
     }
 
     private void ShowCooling(object sender, SelectionChangedEventArgs args)
@@ -115,7 +117,7 @@ public sealed partial class MainWindow
             line.Points.Add(new Point(x, y));
         }
         CurveChart.Opacity = 1;
-        CurveHint.Text = "80 °C 起全速，85 °C 时恢复驱动自动控制";
+        CurveHint.Text = "占空比 (%)   ·   80 °C 起全速，85 °C 恢复自动";
         ApplyFanButton.IsEnabled = true;
     }
 
@@ -166,55 +168,122 @@ public sealed partial class MainWindow
         _ => ("声学温度目标", "°C", 1)
     };
 
+    private readonly Dictionary<TuningParameter, NumberBox> tuningInputs = [];
+
+    private bool HasTuningDraft => tuningInputs.Any(item => !double.IsFinite(item.Value.Value)) ||
+        currentTuning.Any(range => ProposedValue(range) != range.Current);
+
+    private int ProposedValue(TuningRange range) =>
+        checked((int)Math.Round(tuningInputs[range.Parameter].Value * TuningLabel(range.Parameter).Scale));
+
+    private void LayoutPerformance(object sender, SizeChangedEventArgs args) => ArrangePerformance();
+
+    private void ArrangePerformance()
+    {
+        bool tuning = TuningPanel.Visibility == Visibility.Visible;
+        bool fans = fanRows.Count > 0 || CoolingPanel.Visibility == Visibility.Visible;
+        ThermalPanel.Visibility = ShowWhen(fans);
+        bool split = tuning && fans && FansPage.ActualWidth >= 846;
+        ArrangePair(FansPage, TuningPanel, ThermalPanel, split, new GridLength(1.1, GridUnitType.Star));
+        Grid.SetRow(ThermalPanel, !split && tuning ? 1 : 0);
+    }
+
     private void ShowTuning(TuningRange[] ranges)
     {
         currentTuning = ranges;
         TuningPanel.Visibility = ShowWhen(ranges.Length > 0);
         TuningRows.Children.Clear();
+        tuningInputs.Clear();
         foreach (var range in ranges)
         {
             initialValues.TryAdd(range.Parameter, range.Current);
             var (title, unit, scale) = TuningLabel(range.Parameter);
             var editor = new NumberBox
             {
-                Header = $"{title}  /  {unit}", Minimum = range.Minimum/(double)scale, Maximum = range.Maximum/(double)scale,
-                Value = range.Current/(double)scale, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline
+                Minimum = range.Minimum/(double)scale, Maximum = range.Maximum/(double)scale,
+                Value = range.Current/(double)scale, Width = 112,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
             };
-            var apply = new Button { Content = "应用", VerticalAlignment = VerticalAlignment.Bottom, IsEnabled = false };
-            var reset = new Button { Content = "初值", VerticalAlignment = VerticalAlignment.Bottom };
-            reset.Click += (_, _) => editor.Value = initialValues[range.Parameter]/(double)scale;
-            editor.ValueChanged += (_, _) => apply.IsEnabled = double.IsFinite(editor.Value) && editor.Value*scale != range.Current;
-            apply.Click += async (_, _) => await Work(async () =>
+            var slider = new Slider
             {
-                if (session is not { } current) return;
-                int value = checked((int)Math.Round(editor.Value*scale));
-                if (!await Confirm(title, $"{range.Current/(double)scale} → {value/(double)scale} {unit}", "应用")) return;
-                writingRecords = true;
-                try
+                Minimum = editor.Minimum, Maximum = editor.Maximum, Value = editor.Value,
+                Foreground = Accent, StepFrequency = 1, SmallChange = 1,
+                LargeChange = range.Parameter == TuningParameter.AcousticThreshold ? 1 : 10
+            };
+            tuningInputs.Add(range.Parameter, editor);
+            AutomationProperties.SetName(editor, $"{title}，{unit}");
+            AutomationProperties.SetName(slider, $"{title}，{unit}");
+            bool sync = false;
+            editor.ValueChanged += (_, _) =>
+            {
+                if (double.IsFinite(editor.Value))
                 {
-                    await Task.Run(() => current.Tune(range, value));
-                    Status.Text = $"{title} · {value/(double)scale} {unit}";
+                    sync = true;
+                    slider.Value = editor.Value;
+                    sync = false;
                 }
-                finally
-                {
-                    try
-                    {
-                        ShowTuning(await Task.Run(current.Tuning));
-                        UpdateProfileState();
-                    }
-                    finally { writingRecords = false; }
-                }
-            });
-            var row = new Grid { ColumnSpacing = 10 };
+                UpdateTuningActions();
+            };
+            slider.ValueChanged += (_, _) =>
+            {
+                if (!sync) editor.Value = slider.Value;
+            };
+            var row = new Grid { ColumnSpacing = 12 };
             row.ColumnDefinitions.Add(new());
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            Grid.SetColumn(reset, 1);
-            Grid.SetColumn(apply, 2);
+            var name = new TextBlock { Text = $"{title}  /  {unit}" };
+            var actual = new TextBlock { Text = $"当前   {editor.Value:0.###}", Opacity = .7, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
+            var header = new Grid { Children = { name, actual } };
+            row.Children.Add(slider);
+            Grid.SetColumn(editor, 1);
             row.Children.Add(editor);
-            row.Children.Add(reset);
-            row.Children.Add(apply);
-            TuningRows.Children.Add(row);
+            TuningRows.Children.Add(new StackPanel { Spacing = 3, Children = { header, row } });
+            ToolTipService.SetToolTip(name, $"{editor.Minimum} – {editor.Maximum} {unit}");
         }
+        UpdateTuningActions();
+        ArrangePerformance();
     }
+
+    private void UpdateTuningActions()
+    {
+        bool valid = tuningInputs.Values.All(input => double.IsFinite(input.Value));
+        int changes = valid ? currentTuning.Count(range => ProposedValue(range) != range.Current) : 0;
+        PendingTuning.Text = !valid ? "请输入有效数值" : changes > 0 ? $"{changes} 项待应用" : "";
+        ApplyTuningButton.IsEnabled = changes > 0;
+        CancelTuningButton.IsEnabled = !valid || changes > 0;
+    }
+
+    private void InitialTuning(object sender, RoutedEventArgs args)
+    {
+        foreach (var range in currentTuning)
+            tuningInputs[range.Parameter].Value = initialValues[range.Parameter] / (double)TuningLabel(range.Parameter).Scale;
+    }
+
+    private void CancelTuning(object sender, RoutedEventArgs args) => ShowTuning(currentTuning);
+
+    private async void ApplyTuning(object sender, RoutedEventArgs args) => await Work(async () =>
+    {
+        if (session is not { } current) return;
+        var changes = currentTuning.Select(range => (Before: range, Target: ProposedValue(range)))
+            .Where(change => change.Target != change.Before.Current).ToArray();
+        if (changes.Length == 0) return;
+        var details = changes.Select(change =>
+        {
+            var (title, unit, scale) = TuningLabel(change.Before.Parameter);
+            return $"{title}    {change.Before.Current / (double)scale} → {change.Target / (double)scale} {unit}";
+        });
+        if (!await Confirm("应用性能调整？", string.Join('\n', details), "应用")) return;
+        writingRecords = true;
+        try
+        {
+            try { await Task.Run(() => current.Tune(changes)); }
+            finally
+            {
+                ShowTuning(await Task.Run(current.Tuning));
+                UpdateProfileState();
+            }
+            Status.Text = $"已应用 {changes.Length} 项性能调整";
+        }
+        finally { writingRecords = false; }
+    });
 }

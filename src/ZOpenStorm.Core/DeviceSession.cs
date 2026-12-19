@@ -6,12 +6,9 @@ public sealed class DeviceSession(IStormDevice device, LocalStore store)
     public DeviceIdentity Identity => device.Identity;
     public IFanControl? Fans => device.FanControl;
     public TuningRange[] Tuning() => Locked(() => device.Tuning?.Read() ?? []);
-    public void Tune(TuningRange expected, int value) => Locked(() =>
-    {
-        var control = device.Tuning ?? throw new NotSupportedException();
-        control.Apply(expected, value);
-        return true;
-    });
+    public void Tune(TuningRange expected, int value) => Tune([(expected, value)]);
+    public void Tune(IReadOnlyList<(TuningRange Before, int Target)> changes) =>
+        ApplyParameters(null, changes);
     public LocalStore Store => store;
     private T Locked<T>(Func<T> action) => DeviceLock.Run(device.LockKey, action);
     public Telemetry Sample() => Locked(() => latest = device.Sample());
@@ -92,17 +89,26 @@ public sealed class DeviceSession(IStormDevice device, LocalStore store)
         }
     }
 
-    private ZoneRecord[] ApplyParameters(LightingProfile profile, List<(TuningRange Before, int Target)> changes) => Locked(() =>
+    private ZoneRecord[] ApplyParameters(LightingProfile? profile, IReadOnlyList<(TuningRange Before, int Target)> changes) => Locked(() =>
     {
+        var tuning = device.Tuning;
+        if (changes.Count > 0 && tuning == null) throw new NotSupportedException();
+        if (changes.Count > 1)
+        {
+            var ranges = tuning!.Read();
+            foreach (var (before, target) in changes)
+                if (!ranges.Contains(before) || target < before.Minimum || target > before.Maximum)
+                    throw new InvalidOperationException("性能参数已变化，请重新检测。");
+        }
         int applied = 0;
         try
         {
             foreach (var change in changes)
             {
-                device.Tuning!.Apply(change.Before, change.Target);
+                tuning!.Apply(change.Before, change.Target);
                 applied++;
             }
-            return profile.HasLighting ? Change(profile.Target) : Array.Empty<ZoneRecord>();
+            return profile?.HasLighting == true ? Change(profile.Target) : Array.Empty<ZoneRecord>();
         }
         catch (Exception failure)
         {
@@ -110,7 +116,7 @@ public sealed class DeviceSession(IStormDevice device, LocalStore store)
             for (int i = applied - 1; i >= 0; i--)
             {
                 var (before, target) = changes[i];
-                try { device.Tuning!.Apply(before with { Current = target }, before.Current); }
+                try { tuning!.Apply(before with { Current = target }, before.Current); }
                 catch (Exception ex) { errors.Add(ex.Message); }
             }
             if (errors.Count != 0) throw new IOException($"{failure.Message} 部分参数恢复失败 · {string.Join(" · ", errors)}");

@@ -17,7 +17,6 @@ public sealed partial class MainWindow
     private const string DeviceModule = "显卡详情";
     private const string LightModule = "灯效调整";
     private static readonly string[] DefaultModules = [UsageModule, FanModule, DeviceModule, LightModule];
-    private readonly SortedDictionary<uint, TextBlock> homeFanRows = [];
     private readonly List<Telemetry> history = [];
     private readonly UISettings uiSettings = new();
     private readonly AccessibilitySettings accessibility = new();
@@ -56,24 +55,23 @@ public sealed partial class MainWindow
 
     private void LayoutLighting(object sender, SizeChangedEventArgs args)
     {
-        if (LightEditor != null) ArrangePair(LightingLayout, ZonePanel, LightEditor, 640, 216);
+        if (LightEditor != null) ArrangePair(LightingLayout, ZonePanel, LightEditor, args.NewSize.Width >= 640, new GridLength(216));
     }
 
     private void LayoutProfiles(object sender, SizeChangedEventArgs args)
     {
-        if (ProfileEditorPanel != null) ArrangePair(ProfileLayout, ProfileListPanel, ProfileEditorPanel, 640, 232);
+        if (ProfileEditorPanel != null) ArrangePair(ProfileLayout, ProfileListPanel, ProfileEditorPanel, args.NewSize.Width >= 640, new GridLength(232));
     }
 
-    private static void ArrangePair(Grid grid, Border leading, Border trailing, double threshold, double leadWidth)
+    private static void ArrangePair(Grid grid, Border leading, Border trailing, bool split, GridLength leadWidth)
     {
-        bool split = grid.ActualWidth >= threshold;
         if (grid.ColumnDefinitions.Count == (split ? 2 : 1)) return;
         grid.RowDefinitions.Clear();
         grid.ColumnDefinitions.Clear();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         if (split)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(leadWidth) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = leadWidth });
             grid.ColumnDefinitions.Add(new ColumnDefinition());
         }
         else
@@ -243,7 +241,7 @@ public sealed partial class MainWindow
             AutomationProperties.SetName(metric.Button, $"{metric.Label} {metric.Value.Text}");
         }
         var metrics = reading.Performance;
-        HomeFanEmpty.Visibility = ShowWhen(homeFanRows.Count == 0);
+        HomeFanEmpty.Visibility = ShowWhen(fanRows.Count == 0);
         HomeGpu.Text = session?.Identity.Name ?? "—";
         var state = reading.PState is int pstate ? $"P{pstate}" : "—";
         HomeDeviceDetail.Text = session == null ? "—" :

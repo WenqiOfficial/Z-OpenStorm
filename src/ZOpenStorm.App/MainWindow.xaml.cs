@@ -17,7 +17,8 @@ public sealed partial class MainWindow : Window
     private readonly string settingsRoot;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Dictionary<ZoneKey, ZoneStyle> drafts = [];
-    private readonly SortedDictionary<uint, TextBlock> fanRows = [];
+    private sealed record FanRow(TextBlock Value, ProgressBar Duty);
+    private readonly SortedDictionary<uint, (FanRow Home, FanRow Performance)> fanRows = [];
     private Discovery discovery = new([], []);
     private DeviceSession? session;
     private FollowService? follower;
@@ -138,7 +139,9 @@ public sealed partial class MainWindow : Window
         CoolingPanel.Visibility = TuningPanel.Visibility = Visibility.Collapsed;
         FanRows.Children.Clear();
         HomeFanRows.Children.Clear();
-        homeFanRows.Clear();
+        currentTuning = [];
+        tuningInputs.Clear();
+        currentCooling = [];
         history.Clear();
         sample = Telemetry.Unavailable;
         var i = DeviceBox.SelectedIndex;
@@ -272,7 +275,7 @@ public sealed partial class MainWindow : Window
         if (syncing || busy) return;
         await Work(async () =>
         {
-            if (HasLightingDraft && !await Confirm("切换显卡并丢弃灯光草稿？", null, "切换"))
+            if ((HasLightingDraft || HasTuningDraft) && !await Confirm("切换显卡并丢弃待应用的修改？", null, "切换"))
             {
                 syncing = true;
                 DeviceBox.SelectedItem = discovery.Devices.Select(device => device.Identity).FirstOrDefault(id => id.Key == session?.Identity.Key);
@@ -538,19 +541,24 @@ public sealed partial class MainWindow : Window
     private void AddChannel(uint id)
     {
         if (fanRows.ContainsKey(id)) return;
-        var grid = new Grid { ColumnSpacing = 16 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(new TextBlock { Text = $"风扇通道 {id}", VerticalAlignment = VerticalAlignment.Center });
-        var value = new TextBlock { FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-        Grid.SetColumn(value, 1);
-        grid.Children.Add(value);
-        fanRows[id] = value;
-        var panel = new Border { Style = (Style)Application.Current.Resources["PanelCard"], Child = grid };
-        FanRows.Children.Insert(fanRows.Keys.TakeWhile(k => k < id).Count(), panel);
-        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 16 };
-        homeFanRows[id] = summary;
-        HomeFanRows.Children.Insert(fanRows.Keys.TakeWhile(k => k < id).Count(), summary);
+        int index = fanRows.Keys.TakeWhile(k => k < id).Count();
+        FanRow BuildRow(StackPanel parent, bool home)
+        {
+            var grid = new Grid { ColumnSpacing = 10 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var label = new TextBlock { Text = home ? $"通道 {id}" : $"风扇通道 {id}", VerticalAlignment = VerticalAlignment.Center };
+            grid.Children.Add(label);
+            var value = new TextBlock { Style = (Style)Application.Current.Resources["InstrumentReading"], FontSize = 16 };
+            Grid.SetColumn(value, 1);
+            grid.Children.Add(value);
+            var duty = new ProgressBar { Minimum = 0, Maximum = 100, Foreground = Accent, Height = 5 };
+            var row = new StackPanel { Spacing = 4, Children = { grid, duty } };
+            parent.Children.Insert(index, row);
+            return new(value, duty);
+        }
+        fanRows[id] = (BuildRow(HomeFanRows, true), BuildRow(FanRows, false));
+        ArrangePerformance();
     }
     private void DisplaySensors(Telemetry reading)
     {
@@ -568,12 +576,15 @@ public sealed partial class MainWindow : Window
         stage?.Sample(reading);
         UpdateSceneContext();
         foreach (var fan in reading.Fans) AddChannel(fan.Channel);
-        foreach (var (id, field) in fanRows)
+        foreach (var (id, (home, performance)) in fanRows)
         {
             var fan = reading.Fan(id);
-            field.Text = fan == null ? "—" : $"{fan.Rpm} RPM" + (fan.DutyPercent is { } dutyPercent ? $"  ·  {dutyPercent}%" : "");
-            AutomationProperties.SetName(field, fan == null ? $"通道 {id} 暂不可用" : $"通道 {id} 每分钟 {fan.Rpm} 转");
-            homeFanRows[id].Text = $"通道 {id}   {field.Text}";
+            var value = fan == null ? "—" : $"{fan.Rpm} RPM" + (fan.DutyPercent is { } dutyPercent ? $"  ·  {dutyPercent}%" : "");
+            home.Value.Text = performance.Value.Text = value;
+            home.Duty.Visibility = performance.Duty.Visibility = ShowWhen(fan?.DutyPercent != null);
+            home.Duty.Value = performance.Duty.Value = fan?.DutyPercent ?? 0;
+            AutomationProperties.SetName(performance.Value, fan == null ? $"通道 {id} 暂不可用" : $"通道 {id} 每分钟 {fan.Rpm} 转");
+            AutomationProperties.SetName(home.Value, $"通道 {id}   {value}");
         }
         DisplayPerformance(reading);
         if (session == null) return;
