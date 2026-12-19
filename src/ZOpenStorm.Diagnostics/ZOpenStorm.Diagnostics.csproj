@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ZOpenStorm.Hardware.Windows/ZOpenStorm.Hardware.Windows.csproj" />
+  </ItemGroup>
+</Project>

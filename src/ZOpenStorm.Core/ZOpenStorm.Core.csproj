@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures/n515c-1007.json" LogicalName="ZOpenStorm.Baseline" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,26 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/ZOpenStorm.App/ZOpenStorm.App.csproj" />
+    <Project Path="src/ZOpenStorm.Core/ZOpenStorm.Core.csproj" />
+    <Project Path="src/ZOpenStorm.Hardware.Windows/ZOpenStorm.Hardware.Windows.csproj" />
+    <Project Path="src/ZOpenStorm.Diagnostics/ZOpenStorm.Diagnostics.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ZOpenStorm.Tests/ZOpenStorm.Tests.csproj" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="docs/interface-plan.md" />
+    <File Path="docs/modules.md" />
+    <File Path="docs/product-plan.md" />
+    <File Path="docs/testing-status.md" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="global.json" />
+    <File Path="README.md" />
+    <File Path="tools/test-desktop.ps1" />
+  </Folder>
+</Solution>

@@ -1,0 +1,75 @@
+{
+  "schema": "zotac-zone-record-snapshot/v1",
+  "captured_at": "2026-11-15T20:19:05+0800",
+  "gpu": "NVIDIA GeForce RTX 2080 Ti",
+  "profile_id": "early3_n515c_1007",
+  "device": "0x92",
+  "records": [
+    {
+      "bank": 0,
+      "zone": 0,
+      "status": 0,
+      "raw": "010001000000000000FF32640000000000000000000000000000000000000000",
+      "on": true,
+      "mode": 0,
+      "rgb": "#0000FF",
+      "present": true,
+      "source": "0x92/0xA0"
+    },
+    {
+      "bank": 0,
+      "zone": 1,
+      "status": 0,
+      "raw": "0100010000010000FF0032000000000000000000000000000000000000000000",
+      "on": true,
+      "mode": 0,
+      "rgb": "#00FF00",
+      "present": true,
+      "source": "0x92/0xA0"
+    },
+    {
+      "bank": 0,
+      "zone": 2,
+      "status": 0,
+      "raw": "0100010000020001010132000000000000000000000000000000000000000000",
+      "on": true,
+      "mode": 0,
+      "rgb": "#010101",
+      "present": true,
+      "source": "0x92/0xA0"
+    },
+    {
+      "bank": 1,
+      "zone": 0,
+      "status": 0,
+      "raw": "01000100010000FF000032640000000000000000000000000000000000000000",
+      "on": true,
+      "mode": 0,
+      "rgb": "#FF0000",
+      "present": true,
+      "source": "0x92/0xA0"
+    },
+    {
+      "bank": 1,
+      "zone": 1,
+      "status": 0,
+      "raw": "0100010001010000FF0032000000000000000000000000000000000000000000",
+      "on": true,
+      "mode": 0,
+      "rgb": "#00FF00",
+      "present": true,
+      "source": "0x92/0xA0"
+    },
+    {
+      "bank": 1,
+      "zone": 2,
+      "status": 0,
+      "raw": "0100010001020001010132000000000000000000000000000000000000000000",
+      "on": true,
+      "mode": 0,
+      "rgb": "#010101",
+      "present": true,
+      "source": "0x92/0xA0"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/OpenStorm.ico</ApplicationIcon>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Update="Assets/OpenStorm.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    <ProjectReference Include="../ZOpenStorm.Hardware.Windows/ZOpenStorm.Hardware.Windows.csproj" />
+  </ItemGroup>
+  <Target Name="PublishCompiledXamlResources" BeforeTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <CompiledWinUIResource Include="@(Page->'$(OutDir)%(RelativeDir)%(Filename).xbf');@(ApplicationDefinition->'$(OutDir)%(RelativeDir)%(Filename).xbf');$(OutDir)$(AssemblyName).pri" />
+      <ResolvedFileToPublish Include="@(CompiledWinUIResource)">
+        <RelativePath>$([MSBuild]::MakeRelative('$(TargetDir)', '%(CompiledWinUIResource.FullPath)'))</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

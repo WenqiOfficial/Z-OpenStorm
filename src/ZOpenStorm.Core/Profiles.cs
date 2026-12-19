@@ -1,0 +1,72 @@
+namespace ZOpenStorm.Core;
+
+public sealed record ProfileZone(ZoneKey Key, ZoneStyle Style);
+
+public sealed record LightingProfile(Guid Id, string Name, string Device, bool? Power, ProfileZone[] Zones)
+{
+    public static LightingProfile Capture(string name, string device, ZoneRecord[] records)
+    {
+        if (records.Length != 6) throw new InvalidOperationException("灯光记录尚未读取。");
+        var profile = new LightingProfile(Guid.NewGuid(), name.Trim(), device, records[0].Power,
+            records.Where(record => record.Key.Zone < 2 && record.Style is { Mode: 0 or 5 or 11, Brightness: <= 100 })
+                .Select(record => new ProfileZone(record.Key, record.Style)).ToArray());
+        profile.Validate(device);
+        return profile;
+    }
+
+    public void Validate(string device)
+    {
+        if (Id == Guid.Empty || Name is not { Length: >= 1 and <= 64 } || Name != Name.Trim() ||
+            Device != device || Zones is null || Zones.Length > 4 || (Zones.Length == 0 && !Power.HasValue) ||
+            Zones.Any(zone => zone?.Style == null || zone.Key.Zone >= 2) ||
+            Zones.Select(zone => zone.Key).Distinct().Count() != Zones.Length)
+            throw new InvalidDataException("设备方案无效或与当前显卡不匹配。");
+        foreach (var zone in Zones) zone.Style.Validate();
+    }
+
+    public bool Matches(ZoneRecord[] records) => records.Length == 6 &&
+        records.Zip(Target(records)).All(pair => pair.First.Matches(pair.Second));
+
+    internal ZoneRecord[] Target(ZoneRecord[] records)
+    {
+        var styles = Zones.ToDictionary(zone => zone.Key, zone => zone.Style);
+        return records.Select(record =>
+        {
+            var target = styles.TryGetValue(record.Key, out var style) && style != record.Style
+                ? record.WithStyle(style) : record;
+            return Power is { } enabled ? target.WithPower(enabled) : target;
+        }).ToArray();
+    }
+}
+
+public sealed record ProgramRule(string Path, Guid ProfileId, bool Enabled)
+{
+    public string Program => System.IO.Path.GetFileName(Path);
+}
+
+public sealed record ProfileLibrary(int Version, LightingProfile[] Profiles, ProgramRule[] Rules,
+    Guid? DefaultId, Guid? ManualId, bool Automatic)
+{
+    public static ProfileLibrary Empty { get; } = new(1, [], [], null, null, false);
+
+    public void Validate(string device)
+    {
+        if (Version != 1 || Profiles is null || Rules is null || Profiles.Any(item => item is null) ||
+            Profiles.Select(item => item.Id).Distinct().Count() != Profiles.Length ||
+            Profiles.Select(item => item.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Profiles.Length)
+            throw new InvalidDataException("方案文件格式无效或包含重复方案。");
+        foreach (var profile in Profiles) profile.Validate(device);
+        var ids = Profiles.Select(profile => profile.Id).ToHashSet();
+        if ((DefaultId is { } fallback && !ids.Contains(fallback)) ||
+            (ManualId is { } manual && !ids.Contains(manual)) ||
+            Rules.Any(rule => rule?.Path is not { Length: > 0 } || !ids.Contains(rule.ProfileId) ||
+                !Path.IsPathFullyQualified(rule.Path) ||
+                !string.Equals(Path.GetExtension(rule.Path), ".exe", StringComparison.OrdinalIgnoreCase)) ||
+            Rules.Select(rule => rule.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Rules.Length)
+            throw new InvalidDataException("程序规则无效或引用了不存在的方案。");
+    }
+
+    public Guid? AutomaticTarget(Func<string, bool> isRunning) => Automatic && !ManualId.HasValue
+        ? Rules.FirstOrDefault(rule => rule.Enabled && isRunning(rule.Path))?.ProfileId ?? DefaultId
+        : null;
+}

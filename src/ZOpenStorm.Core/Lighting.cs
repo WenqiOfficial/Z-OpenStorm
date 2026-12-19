@@ -1,0 +1,107 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ZOpenStorm.Core;
+
+public readonly record struct ZoneKey
+{
+    [JsonConstructor]
+    public ZoneKey(byte bank, byte zone)
+    {
+        if (bank > 1 || zone > 2) throw new ArgumentOutOfRangeException(nameof(zone), "灯区超出设备范围。");
+        Bank = bank;
+        Zone = zone;
+    }
+    public byte Bank { get; }
+    public byte Zone { get; }
+    public byte[] Selector() => [0xA0, 0xF0, 0, 0, 0, Bank, Zone, 0];
+    public static IReadOnlyList<ZoneKey> All { get; } = Array.AsReadOnly(
+        new ZoneKey[] { new(0, 0), new(0, 1), new(0, 2), new(1, 0), new(1, 1), new(1, 2) });
+}
+
+public sealed record ZoneStyle(string Color, byte Brightness, byte Mode)
+{
+    public void Validate()
+    {
+        if (Color is not { Length: 7 } || Color[0] != '#' || !Color[1..].All(Uri.IsHexDigit))
+            throw new FormatException("颜色格式为 #RRGGBB。");
+        if (Brightness > 100 || Mode is not (0 or 5 or 11))
+            throw new ArgumentOutOfRangeException(nameof(Brightness), "效果或亮度超出范围。");
+    }
+}
+
+public sealed record ZoneRecord
+{
+    [JsonConstructor]
+    public ZoneRecord(ZoneKey key, string raw)
+    {
+        var bytes = Convert.FromHexString(raw);
+        if (bytes.Length != 32 || bytes[0] > 1 || bytes[4] != key.Bank || bytes[5] != key.Zone ||
+            bytes.All(b => b == 0) || bytes.All(b => b == 0xff))
+            throw new InvalidDataException($"灯光记录 {key.Bank}/{key.Zone} 无效。");
+        Key = key;
+        Raw = Convert.ToHexString(bytes);
+    }
+    public ZoneKey Key { get; }
+    public string Raw { get; }
+    [JsonIgnore] public bool Power => Raw.StartsWith("01", StringComparison.Ordinal);
+    [JsonIgnore] public ZoneStyle Style
+    {
+        get
+        {
+            var bytes = Convert.FromHexString(Raw);
+            return new($"#{Convert.ToHexString(bytes.AsSpan(7, 3))}", bytes[11], bytes[6]);
+        }
+    }
+
+    public ZoneRecord WithStyle(ZoneStyle style)
+    {
+        style.Validate();
+        if (Key.Zone == 2) throw new InvalidOperationException("此位置没有已验证的灯区。");
+        var bytes = Convert.FromHexString(Raw);
+        bytes[6] = style.Brightness == 0 ? (byte)0 : style.Mode;
+        (style.Brightness == 0 ? new byte[] { 1, 1, 1 } : Convert.FromHexString(style.Color[1..])).CopyTo(bytes, 7);
+        bytes[11] = style.Brightness;
+        return new(Key, Convert.ToHexString(bytes));
+    }
+
+    public ZoneRecord WithPower(bool on) => new(Key, (on ? "01" : "00") + Raw[2..]);
+    public byte[] Frame()
+    {
+        var frame = Convert.FromHexString(Raw[..60]);
+        frame[2] = 0; // The controller supplies its own profile selector on readback.
+        return frame;
+    }
+    public bool Matches(ZoneRecord other) => Key == other.Key && Frame().AsSpan().SequenceEqual(other.Frame());
+}
+
+public class ReplayDevice : IStormDevice
+{
+    private readonly Dictionary<ZoneKey, ZoneRecord> records;
+    public string LockKey { get; } = $"demo-{Guid.NewGuid():N}";
+    public DeviceIdentity Identity { get; } = new("RTX 2080 Ti · 演示", 0x1E0710DE, 0x251319DA,
+        5, 0, "90.02.17.40.1C", "617.42", "N515C-1007", true);
+    public ReplayDevice()
+    {
+        using var stream = typeof(ReplayDevice).Assembly.GetManifestResourceStream("ZOpenStorm.Baseline")!;
+        using var snapshot = JsonDocument.Parse(stream);
+        records = snapshot.RootElement.GetProperty("records").EnumerateArray().Select(row =>
+            new ZoneRecord(new(row.GetProperty("bank").GetByte(), row.GetProperty("zone").GetByte()),
+                row.GetProperty("raw").GetString()!)).ToDictionary(r => r.Key);
+    }
+    public virtual Telemetry Sample() => new(DateTimeOffset.UtcNow, 60, [new(1, 615, 24), new(2, 0, 0)], 0)
+    {
+        Performance = new((uint)(28 + 13 * Math.Sin(Environment.TickCount64 / 3100d)),
+            1_480_000_000, 11UL * 1024 * 1024 * 1024, 1815, 7000, 80.3)
+    };
+    public virtual ZoneRecord ReadZone(ZoneKey key) => records[key];
+    public virtual void WriteZone(ZoneRecord record) => records[record.Key] = record;
+    public virtual void SetPower(bool enabled)
+    {
+        foreach (var key in ZoneKey.All) records[key] = records[key].WithPower(enabled);
+    }
+    public byte? RequestedBank { get; private set; }
+    public byte? Envelope { get; private set; }
+    public void RequestBank(byte bank) => RequestedBank = bank <= 1 ? bank : throw new ArgumentOutOfRangeException(nameof(bank));
+    public void SendEnvelope(byte level) => Envelope = level <= 100 ? level : throw new ArgumentOutOfRangeException(nameof(level));
+}

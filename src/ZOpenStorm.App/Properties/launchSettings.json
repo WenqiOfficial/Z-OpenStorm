@@ -1,0 +1,6 @@
+{
+  "profiles": {
+    "Z-OpenStorm": { "commandName": "Project" },
+    "Z-OpenStorm · 演示设备": { "commandName": "Project", "commandLineArgs": "--demo" }
+  }
+}

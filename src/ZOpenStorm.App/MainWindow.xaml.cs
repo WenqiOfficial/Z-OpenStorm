@@ -1,0 +1,534 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+using Windows.Storage.Pickers;
+using Windows.UI;
+using ZOpenStorm.Core;
+using ZOpenStorm.Hardware.Windows;
+
+namespace ZOpenStorm.App;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly bool demo;
+    private readonly string settingsRoot;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Dictionary<ZoneKey, ZoneStyle> drafts = [];
+    private readonly SortedDictionary<uint, TextBlock> fanRows = [];
+    private Discovery discovery = new([], []);
+    private DeviceSession? session;
+    private FollowService? follower;
+    private TrayIcon? tray;
+    private ZoneRecord[] records = [];
+    private Telemetry sample = Telemetry.Unavailable;
+    private bool syncing = true, busy, polling, closed;
+    private bool reconnect;
+    private bool writingRecords, closeAfterWrite;
+    private CancellationTokenSource? readCancellation;
+    private byte zone;
+    private ZoneKey Key => new((byte)Math.Max(0, BankBox.SelectedIndex), zone);
+
+    public MainWindow(bool demo)
+    {
+        this.demo = demo;
+        settingsRoot = demo ? Environment.GetEnvironmentVariable("ZOPENSTORM_DEMO_DATA")
+                ?? Path.Combine(Path.GetTempPath(), "Z-OpenStorm", Guid.NewGuid().ToString("N"))
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Z-OpenStorm");
+        InitializeComponent();
+        Title = demo ? "Z-OpenStorm · 演示设备" : "Z-OpenStorm";
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "OpenStorm.ico"));
+        Status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => ShowStatus());
+        Navigation.DisplayModeChanged += UpdateNavigationInsets;
+        UpdateNavigationInsets(Navigation, null);
+        Navigation.SelectedItem = HomeNav;
+        PageGrid.Loaded += FirstLoad;
+        timer.Tick += Poll;
+        AppWindow.Closing += (_, e) =>
+        {
+            if (writingRecords) { e.Cancel = true; closeAfterWrite = true; }
+            else if (preferences.CloseToTray && !exiting && TryHideToTray()) e.Cancel = true;
+            else readCancellation?.Cancel();
+        };
+        Closed += OnClosed;
+    }
+
+    private void UpdateNavigationInsets(NavigationView navigation, NavigationViewDisplayModeChangedEventArgs? args)
+    {
+        var padding = PageGrid.Padding;
+        padding.Top = navigation.DisplayMode == NavigationViewDisplayMode.Minimal ? 48 : 20;
+        PageGrid.Padding = padding;
+    }
+
+    private async void FirstLoad(object sender, RoutedEventArgs args)
+    {
+        PageGrid.Loaded -= FirstLoad;
+        ResizeInitialWindow();
+        InitializePreferences();
+        syncing = false;
+        await Work(Scan, cancellable: true);
+        if (!closed)
+        {
+            timer.Start();
+            if (preferences.StartMinimized && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+                presenter.Minimize();
+        }
+    }
+    private async Task Scan()
+    {
+        var previous = session?.Identity.Key;
+        var follow = (Load: LoadSwitch.IsOn, Audio: MusicSwitch.IsOn);
+        await StopFollowing();
+        discovery = await Task.Run(() => DeviceCatalog.Scan(demo)).WaitAsync(readCancellation?.Token ?? default);
+        if (closed) return;
+        syncing = true;
+        var identities = discovery.Devices.Select(d => d.Identity).ToArray();
+        DeviceBox.ItemsSource = identities;
+        DeviceBox.SelectedItem = identities.FirstOrDefault(d => d.Key == previous) ?? identities.FirstOrDefault(d => d.HasLighting) ?? identities.FirstOrDefault();
+        syncing = false;
+        await BindDevice();
+        if (!closed && !paused && previous != null && session?.Identity.Key == previous && records.Length == 6 &&
+            (follow.Load || follow.Audio))
+            StartFollowing(follow.Load, follow.Audio);
+        if (discovery.Issues.Count > 0) Warning(string.Join("\n", discovery.Issues));
+    }
+    private async Task BindDevice()
+    {
+        await StopFollowing();
+        var previous = session?.Identity.Key;
+        session = null;
+        reconnect = false;
+        records = [];
+        fanRows.Clear();
+        FanRows.Children.Clear();
+        HomeFanRows.Children.Clear();
+        homeFanRows.Clear();
+        history.Clear();
+        sample = Telemetry.Unavailable;
+        var i = DeviceBox.SelectedIndex;
+        if (i < 0)
+        {
+            drafts.Clear();
+            DeviceDetail.Text = "未检测到 NVIDIA 显卡";
+            LoadProfiles();
+            SetPresets([]);
+            DisplaySensors(sample);
+            return;
+        }
+        var device = discovery.Devices[i];
+        var selected = new DeviceSession(device, new(settingsRoot, device.Identity));
+        var report = await Task.Run(() => DeviceReport.Read(selected, [])).WaitAsync(readCancellation?.Token ?? default);
+        if (closed) return;
+        session = selected;
+        records = report.Records;
+        if (previous != selected.Identity.Key || records.Length == 0) drafts.Clear();
+        else foreach (var record in records)
+            if (drafts.TryGetValue(record.Key, out var draft) && draft == record.Style) drafts.Remove(record.Key);
+        if (report.Issues.Length > 0) Warning(string.Join("\n", report.Issues));
+        if (device.Identity.IsBaselineBoard) { AddChannel(1); AddChannel(2); }
+        DisplaySensors(report.Sensors);
+        if (records.Length > 0) PaintEditor();
+        LoadProfiles();
+        SetPresets(session.Store.Presets());
+        Status.Text = "";
+    }
+    private async Task Work(Func<Task> operation, bool cancellable = false)
+    {
+        if (busy || closed) return;
+        busy = true;
+        if (cancellable) readCancellation = new();
+        if (Notice != null) Notice.IsOpen = false;
+        EnableControls();
+        try { await operation(); }
+        catch (OperationCanceledException) when (cancellable)
+        {
+            if (!closed) Status.Text = "已取消检测";
+        }
+        catch (Exception ex) { if (!closed) Warning(ex.GetBaseException().Message); }
+        finally
+        {
+            readCancellation?.Dispose();
+            readCancellation = null;
+            busy = false;
+            if (!closed) EnableControls();
+            if (closeAfterWrite && !closed)
+            {
+                closeAfterWrite = false;
+                Close();
+            }
+        }
+    }
+    private void CancelRead(object sender, RoutedEventArgs args) => readCancellation?.Cancel();
+    private void Warning(string text)
+    {
+        Notice.Message = text;
+        Notice.IsOpen = true;
+    }
+    private void ShowStatus() => StatusStrip.Visibility = busy || Status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    private void EnableControls()
+    {
+        var lighting = session != null && records.Length == 6;
+        ShowStatus();
+        Progress.IsActive = busy;
+        Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        CancelReadButton.Visibility = readCancellation != null ? Visibility.Visible : Visibility.Collapsed;
+        LightingPage.IsEnabled = lighting && !busy;
+        DeviceBox.IsEnabled = discovery.Devices.Count > 1 && !busy;
+        DeviceBox.Visibility = ShowWhen(discovery.Devices.Count > 1);
+        DeviceBadge.Visibility = ShowWhen(discovery.Devices.Count <= 1);
+        DeviceBadge.Text = session?.Identity.Name ?? "未检测到显卡";
+        DetectButton.IsEnabled = !busy;
+        ExportButton.IsEnabled = !busy;
+        RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup;
+        UndoButton.IsEnabled = lighting && !busy && session!.CanUndo;
+        ApplyButton.IsEnabled = lighting && !busy && records[0].Power && drafts.Count > 0 &&
+            ParseColor(HexBox.Text) != null && ModeBox.SelectedIndex >= 0;
+        HomeApplyButton.IsEnabled = ApplyButton.IsEnabled;
+        HomeLightControls.IsEnabled = !busy;
+        HomeLightControls.Visibility = ShowWhen(lighting);
+        HomeLightingUnavailable.Visibility = ShowWhen(!lighting);
+        NoGpuButton.Visibility = ShowWhen(session == null);
+        NoGpuButton.IsEnabled = !busy;
+        OutputButton.IsEnabled = lighting && !busy && !LoadSwitch.IsOn;
+        OutputIdleButton.IsEnabled = OutputLoadButton.IsEnabled = OutputButton.IsEnabled;
+        LoadSwitch.IsEnabled = MusicSwitch.IsEnabled = lighting && !busy && !paused;
+        TrayButton.IsEnabled = follower != null;
+        LightingNav.IsEnabled = ProfilesNav.IsEnabled = lighting;
+        PerformanceNav.IsEnabled = session != null;
+        EnableProfileControls(lighting && !busy);
+    }
+    private void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (LightingPage == null) return;
+        var item = args.SelectedItem as NavigationViewItem;
+        TitleText.Text = args.IsSettingsSelected ? "设置" : item?.Content as string ?? "主页";
+        HomePage.Visibility = ShowWhen(item == HomeNav);
+        LightingPage.Visibility = ShowWhen(item == LightingNav);
+        FansPage.Visibility = ShowWhen(item == PerformanceNav);
+        ProfilesPage.Visibility = ShowWhen(item == ProfilesNav);
+        DevicePage.Visibility = ShowWhen(args.IsSettingsSelected);
+        PageScroll.ChangeView(null, 0, null, true);
+    }
+    private static Visibility ShowWhen(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+    private async void RefreshDevices(object sender, RoutedEventArgs args) => await Work(Scan, cancellable: true);
+    private async void SelectDevice(object sender, SelectionChangedEventArgs args)
+    {
+        if (syncing || busy) return;
+        await Work(async () =>
+        {
+            if (HasLightingDraft && !await Confirm("切换显卡并丢弃灯光草稿？", null, "切换"))
+            {
+                syncing = true;
+                DeviceBox.SelectedItem = discovery.Devices.Select(device => device.Identity).FirstOrDefault(id => id.Key == session?.Identity.Key);
+                syncing = false;
+                return;
+            }
+            await BindDevice();
+        }, cancellable: true);
+    }
+    private void SelectBank(object sender, SelectionChangedEventArgs args)
+    {
+        if (!syncing && records.Length > 0) PaintEditor();
+    }
+    private void SelectZone(object sender, SelectionChangedEventArgs args)
+    {
+        if (syncing || records.Length == 0 || ZoneChoices.SelectedIndex < 0) return;
+        zone = (byte)ZoneChoices.SelectedIndex;
+        PaintEditor();
+    }
+    private ZoneStyle StyleFor(ZoneKey key) => drafts.TryGetValue(key, out var style)
+        ? style : records.Single(r => r.Key == key).Style;
+    private static Color? ParseColor(string text)
+    {
+        if (text.Length != 7 || text[0] != '#' || !text[1..].All(Uri.IsHexDigit)) return null;
+        var bytes = Convert.FromHexString(text[1..]);
+        return Color.FromArgb(255, bytes[0], bytes[1], bytes[2]);
+    }
+    private void PaintEditor()
+    {
+        syncing = true;
+        try
+        {
+            var style = StyleFor(Key);
+            ZoneTitle.Text = ZoneName(Key);
+            ZoneChoices.SelectedIndex = zone;
+            PowerSwitch.IsOn = records[0].Power;
+            ModeBox.SelectedIndex = style.Mode switch { 0 => 0, 5 => 1, 11 => 2, _ => -1 };
+            Brightness.Value = Math.Min(100, (int)style.Brightness);
+            BrightnessValue.Text = $"{style.Brightness}%";
+            HexBox.Text = style.Color;
+            Picker.Color = ParseColor(style.Color)!.Value;
+            Swatch.Background = new SolidColorBrush(Picker.Color);
+            PresetBox.SelectedIndex = HomePresetBox.SelectedIndex = -1;
+            PaintLightSwatches(style);
+        }
+        finally { syncing = false; }
+        EnableControls();
+    }
+    private static string ZoneName(ZoneKey key) => key.Bank == 0 ? $"区域 {key.Zone}" : key.Zone == 0 ? "Logo" : "顶部风扇圈";
+    private void PaintLightSwatches(ZoneStyle style)
+    {
+        Color Lamp(byte index)
+        {
+            var lamp = StyleFor(new(Key.Bank, index));
+            return !records[0].Power || lamp.Brightness == 0
+                ? Color.FromArgb(255, 114, 114, 114) : ParseColor(lamp.Color)!.Value;
+        }
+        LogoLabel.Text = ZoneName(new(Key.Bank, 0));
+        RingLabel.Text = ZoneName(new(Key.Bank, 1));
+        LogoColor.Background = new SolidColorBrush(Lamp(0));
+        RingColor.Background = new SolidColorBrush(Lamp(1));
+        AutomationProperties.SetName(LogoButton, LogoLabel.Text);
+        AutomationProperties.SetName(RingButton, RingLabel.Text);
+        HomeZone.Text = $"{(Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(Key)} · {EffectName(style.Mode)}";
+        HomeBrightness.Value = Math.Min(100, (int)style.Brightness);
+        HomeSwatch.Background = Swatch.Background;
+        HomePicker.Color = Picker.Color;
+    }
+    private void EditDraft()
+    {
+        if (syncing || records.Length == 0) return;
+        BrightnessValue.Text = $"{Brightness.Value:0}%";
+        var color = ParseColor(HexBox.Text);
+        if (color == null || ModeBox.SelectedItem is not ComboBoxItem mode)
+        {
+            ApplyButton.IsEnabled = HomeApplyButton.IsEnabled = false;
+            Status.Text = color == null ? "请输入 #RRGGBB 颜色值" : "请选择灯效";
+            return;
+        }
+        var style = new ZoneStyle(HexBox.Text.ToUpperInvariant(), (byte)Brightness.Value, byte.Parse((string)mode.Tag));
+        if (style == records.Single(r => r.Key == Key).Style) drafts.Remove(Key);
+        else drafts[Key] = style;
+        syncing = true;
+        Picker.Color = color.Value;
+        Swatch.Background = new SolidColorBrush(color.Value);
+        PaintLightSwatches(style);
+        syncing = false;
+        Status.Text = drafts.Count > 0 ? $"待应用 · {drafts.Count} 个灯区" : "";
+        EnableControls();
+    }
+    private void EditHex(object sender, TextChangedEventArgs args) => EditDraft();
+    private void EditMode(object sender, SelectionChangedEventArgs args) => EditDraft();
+    private void EditBrightness(object sender, RangeBaseValueChangedEventArgs args) => EditDraft();
+    private void EditHomeBrightness(object sender, RangeBaseValueChangedEventArgs args)
+    {
+        if (!syncing && Brightness != null && records.Length > 0) Brightness.Value = args.NewValue;
+    }
+    private void PickColor(ColorPicker sender, ColorChangedEventArgs args)
+    {
+        if (!syncing && HexBox != null && records.Length > 0) HexBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
+    }
+    private void Darken(object sender, RoutedEventArgs args) => Brightness.Value = 0;
+    private async Task UpdateRecords(Func<ZoneRecord[]> operation, string message, bool discardDrafts = true)
+    {
+        if (session == null) return;
+        writingRecords = true;
+        try { records = await Task.Run(operation); }
+        catch
+        {
+            try { records = await Task.Run(session.ReadRecords); }
+            catch { records = []; reconnect = true; }
+            if (!closed && records.Length > 0) PaintEditor();
+            throw;
+        }
+        finally { writingRecords = false; }
+        if (closed) return;
+        if (discardDrafts) drafts.Clear();
+        PaintEditor();
+        Status.Text = message;
+        UpdateProfileState();
+    }
+    private async void Apply(object sender, RoutedEventArgs args)
+    {
+        var pending = new Dictionary<ZoneKey, ZoneStyle>(drafts);
+        await Work(() => UpdateRecords(() => session!.Apply(pending), "灯光已保存"));
+    }
+    private async void Undo(object sender, RoutedEventArgs args) =>
+        await Work(() => UpdateRecords(session!.Undo, "已撤销"));
+    private async void TogglePower(object sender, RoutedEventArgs args)
+    {
+        if (syncing || session == null || records.Length == 0) return;
+        bool enabled = PowerSwitch.IsOn;
+        await Work(() => UpdateRecords(() => session.Power(enabled), enabled ? "整卡灯光已开启" : "整卡灯光已关闭", false));
+    }
+    private async void Restore(object sender, RoutedEventArgs args) => await Work(async () =>
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = PageGrid.XamlRoot, Title = "恢复首次修改前的灯光？", Content = session!.Identity.Name,
+            PrimaryButtonText = "恢复", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            await UpdateRecords(session.RestoreOriginal, "已恢复初始灯光");
+    });
+    private void ChoosePreset(object sender, SelectionChangedEventArgs args)
+    {
+        if (syncing || sender is not ComboBox { SelectedItem: Preset preset } || records.Length == 0) return;
+        drafts[Key] = preset.Style;
+        PaintEditor();
+        EditDraft();
+    }
+    private async void SavePreset(object sender, RoutedEventArgs args) => await Work(async () =>
+    {
+        if (ParseColor(HexBox.Text) == null || ModeBox.SelectedIndex < 0) throw new FormatException("请先选择有效的颜色和灯效。");
+        var name = new TextBox { Header = "名称", MaxLength = 64 };
+        var dialog = new ContentDialog { XamlRoot = PageGrid.XamlRoot, Title = "保存灯光预设", Content = name,
+            PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        session!.Store.SavePreset(name.Text, StyleFor(Key));
+        SetPresets(session.Store.Presets());
+        Status.Text = "预设已保存";
+    });
+    private async void SelectOutput(object sender, RoutedEventArgs args) => await Work(async () =>
+    {
+        byte bank = sender is Button { Tag: string tag } ? byte.Parse(tag) : Key.Bank;
+        await Task.Run(() => session!.RequestBank(bank));
+        Status.Text = bank == 0 ? "已请求输出待机方案" : "已请求输出负载方案";
+    });
+    private async Task StopFollowing()
+    {
+        await ReleaseFollower();
+        if (closed) return;
+        syncing = true;
+        LoadSwitch.IsOn = MusicSwitch.IsOn = false;
+        FollowStatus.Text = "";
+        syncing = false;
+    }
+    private async Task ReleaseFollower()
+    {
+        var previous = follower;
+        follower = null;
+        if (previous != null) await previous.DisposeAsync();
+    }
+    private void StartFollowing(bool load, bool audio)
+    {
+        if (session == null || (!load && !audio)) return;
+        syncing = true;
+        LoadSwitch.IsOn = load;
+        MusicSwitch.IsOn = audio;
+        syncing = false;
+        follower = new(session, load, audio, preferences.AudioEndpoint);
+    }
+    private async void ChangeFollowing(object sender, RoutedEventArgs args)
+    {
+        if (syncing || busy || session == null) return;
+        await Work(async () =>
+        {
+            await ReleaseFollower();
+            if (closed) return;
+            if (!paused && (LoadSwitch.IsOn || MusicSwitch.IsOn))
+                StartFollowing(LoadSwitch.IsOn, MusicSwitch.IsOn);
+            FollowStatus.Text = follower == null ? "" : "正在跟随";
+        });
+    }
+    private void HideToTray(object sender, RoutedEventArgs args) => TryHideToTray();
+    private bool TryHideToTray()
+    {
+        try
+        {
+            tray ??= new TrayIcon(this, async () => { await Work(PauseBackground); ShowWindow(); }, RequestExit);
+            tray.Show();
+            AppWindow.Hide();
+            return true;
+        }
+        catch (Exception ex) { Warning(ex.Message); return false; }
+    }
+    internal void ShowWindow()
+    {
+        tray?.Hide();
+        AppWindow.Show();
+        Activate();
+    }
+    private void AddChannel(uint id)
+    {
+        if (fanRows.ContainsKey(id)) return;
+        var grid = new Grid { ColumnSpacing = 16 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(new TextBlock { Text = $"风扇通道 {id}", VerticalAlignment = VerticalAlignment.Center });
+        var value = new TextBlock { FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        Grid.SetColumn(value, 1);
+        grid.Children.Add(value);
+        fanRows[id] = value;
+        var panel = new Border { Style = (Style)Application.Current.Resources["PanelCard"], Child = grid };
+        FanRows.Children.Insert(fanRows.Keys.TakeWhile(k => k < id).Count(), panel);
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 16 };
+        homeFanRows[id] = summary;
+        HomeFanRows.Children.Insert(fanRows.Keys.TakeWhile(k => k < id).Count(), summary);
+    }
+    private void DisplaySensors(Telemetry reading)
+    {
+        sample = reading;
+        Temperature.Text = reading.Celsius.HasValue ? $"{reading.Celsius} °C" : "—";
+        foreach (var fan in reading.Fans) AddChannel(fan.Channel);
+        foreach (var (id, field) in fanRows)
+        {
+            var fan = reading.Fan(id);
+            field.Text = fan == null ? "—" : $"{fan.Rpm} RPM" + (fan.DutyPercent is { } dutyPercent ? $"  ·  {dutyPercent}%" : "");
+            AutomationProperties.SetName(field, fan == null ? $"通道 {id} 暂不可用" : $"通道 {id} 每分钟 {fan.Rpm} 转");
+            homeFanRows[id].Text = $"通道 {id}   {field.Text}";
+        }
+        DisplayPerformance(reading);
+        if (session == null) return;
+        var idCard = session.Identity;
+        var duty = string.Join("    ", reading.Fans.Select(f => $"通道 {f.Channel}  {f.DutyPercent?.ToString() ?? "—"}%"));
+        DeviceDetail.Text = $"PCI    {idCard.Pci}\n总线 / 插槽    {idCard.BusLabel}\n控制器    {(idCard.Controller.Length > 0 ? idCard.Controller : "未识别")}\nVBIOS    {idCard.Bios}\nNVIDIA 驱动    {idCard.Driver}\nP-State    {(reading.PState.HasValue ? $"P{reading.PState}" : "—")}\n驱动占空比    {duty}";
+    }
+    private async void Poll(object? sender, object args)
+    {
+        if (closed) return;
+        if (sample.IsStale(DateTimeOffset.UtcNow)) DisplaySensors(Telemetry.Unavailable);
+        if (busy || polling) return;
+        if (reconnect) { await Work(Scan, cancellable: true); return; }
+        if (session is not { } current) return;
+        polling = true;
+        try
+        {
+            var reading = await Task.Run(current.SampleRecent);
+            if (!closed && ReferenceEquals(current, session)) DisplaySensors(reading);
+        }
+        catch (Exception ex)
+        {
+            if (!closed && ReferenceEquals(current, session))
+            {
+                DisplaySensors(Telemetry.Unavailable);
+                Warning(ex.Message);
+                reconnect = true;
+            }
+        }
+        finally { polling = false; }
+        if (!closed)
+        {
+            FollowStatus.Text = paused ? "后台任务已暂停" : follower?.Status ?? "";
+            await CheckAutomaticProfile();
+        }
+    }
+    private async void ExportReport(object sender, RoutedEventArgs args) => await Work(async () =>
+    {
+        string json = session == null ? DeviceReport.Format(new { devices = Array.Empty<object>(), discovery.Issues })
+            : DeviceReport.Format(await Task.Run(() => DeviceReport.Read(session, discovery.Issues)));
+        if (closed) return;
+        var preview = new TextBox { Text = json, IsReadOnly = true, AcceptsReturn = true, MaxHeight = 380,
+            FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap };
+        ScrollViewer.SetVerticalScrollBarVisibility(preview, ScrollBarVisibility.Auto);
+        var dialog = new ContentDialog { XamlRoot = PageGrid.XamlRoot, Title = "设备诊断报告", Content = preview,
+            PrimaryButtonText = "保存…", CloseButtonText = "返回" };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var picker = new FileSavePicker { SuggestedFileName = demo ? "Z-OpenStorm-demo" : "Z-OpenStorm-device" };
+        picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var file = await picker.PickSaveFileAsync();
+        if (file == null) return;
+        await Windows.Storage.FileIO.WriteTextAsync(file, json);
+        Status.Text = "报告已导出";
+    });
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        closed = true;
+        timer.Stop();
+        tray?.Dispose();
+        follower?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+}
