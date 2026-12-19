@@ -17,7 +17,7 @@ public sealed partial class MainWindow
     private bool automaticEvaluated, syncingProfiles, checkingProfiles, profileFault, profileLoadError, paused;
     private (bool Load, bool Audio) pausedFollowing;
     private bool CanProfile => session != null && (records.Length == 6 || currentTuning.Length > 0 || session.Fans != null);
-    private bool HasLightingDraft => drafts.Count > 0 || (records.Length == 6 && ParseColor(HexBox.Text) == null);
+    private bool HasLightingDraft => drafts.Count > 0 || (records.Length == 6 && invalidHex);
     private LightingProfile? SelectedProfile => ProfileList.SelectedItem is ProfileRow selected
         ? profiles.Profiles.FirstOrDefault(profile => profile.Id == selected.Id) : null;
 
@@ -117,14 +117,14 @@ public sealed partial class MainWindow
             var swatch = new Border
             {
                 Width = 46, Height = 8, CornerRadius = new CornerRadius(4),
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(ParseColor(zone.Style.Color)!.Value),
+                Background = LightColorPicker.Swatch(zone.Style),
                 Opacity = Math.Max(.12, zone.Style.Brightness / 100d)
             };
             ToolTipService.SetToolTip(swatch, ZoneName(zone.Key));
             ProfileColors.Children.Add(swatch);
         }
         var lines = profile.Zones.Select(zone =>
-            $"{(zone.Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(zone.Key)}   {zone.Style.Color}   {zone.Style.Brightness}%   {EffectName(zone.Style.Mode)}");
+            $"{(zone.Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(zone.Key)}   {(zone.Style.IsFullColor ? "全彩" : zone.Style.Color)}   {zone.Style.Brightness}%   {EffectName(zone.Style.Mode)}");
         if (profile.Power is { } power) lines = new[] { power ? "整卡灯光开" : "整卡灯光关" }.Concat(lines);
         ProfileDetails.Text = string.Join('\n', lines);
         ProfileControls.Text = string.Join('\n', ControlDetails(profile));
@@ -268,8 +268,8 @@ public sealed partial class MainWindow
             {
                 XamlRoot = PageGrid.XamlRoot, Title = "灯光草稿", PrimaryButtonText = "应用后切换",
                 SecondaryButtonText = "丢弃后切换", CloseButtonText = "取消",
-                IsPrimaryButtonEnabled = drafts.Count > 0 && records[0].Power && ParseColor(HexBox.Text) != null &&
-                    ModeBox.SelectedIndex >= 0, DefaultButton = ContentDialogButton.Close
+                IsPrimaryButtonEnabled = drafts.Count > 0 && records[0].Power && ValidLightingInput,
+                DefaultButton = ContentDialogButton.Close
             };
             var decision = await dialog.ShowAsync();
             if (decision == ContentDialogResult.None) return;

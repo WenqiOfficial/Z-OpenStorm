@@ -1,0 +1,26 @@
+<UserControl x:Class="ZOpenStorm.App.LightColorPicker"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <Grid ColumnSpacing="10" RowSpacing="6" SizeChanged="LayoutColors">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid x:Name="Presets" MaxWidth="320" HorizontalAlignment="Stretch"/>
+        <StackPanel x:Name="Options" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <Button x:Name="FullColor" Padding="10,5" Click="ChooseFullColor">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <Border Width="17" Height="17" CornerRadius="9" Background="{StaticResource FullColorBrush}"/>
+                    <TextBlock Text="全彩"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="Custom" Padding="10,5" Click="ChooseCustom" AutomationProperties.Name="自定义颜色">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <FontIcon x:Name="CustomIcon" Glyph="&#xE790;" FontSize="16"/>
+                    <Border x:Name="CustomColor" Width="17" Height="17" CornerRadius="9" Visibility="Collapsed"
+                            BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" BorderThickness="1"/>
+                    <TextBlock Text="自定义"/>
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

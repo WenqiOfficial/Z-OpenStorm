@@ -175,6 +175,8 @@ public sealed partial class MainWindow
         var style = StyleFor(Key);
         string preview = Key.Bank != active || drafts.Count > 0 ? "预览 · " : "";
         HomeZone.Text = $"{preview}{(Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(Key)} · {EffectName(style.Mode)}";
+        if (style.Mode is 5 or 11 && !MusicSwitch.IsOn && (follower?.Level ?? audioLevel) == 0)
+            HomeZone.Text += " · 无音频";
         string status = paused ? "后台任务已暂停" : follower?.Status ?? "";
         if (!paused && !MusicSwitch.IsOn && style.Mode is 5 or 11)
             status = (status.Length > 0 ? status + " · " : "") + $"{EffectName(style.Mode)} · 音乐跟随已关闭";

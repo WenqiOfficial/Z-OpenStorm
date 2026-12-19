@@ -44,6 +44,8 @@ public sealed partial class MainWindow : Window
                 ?? Path.Combine(Path.GetTempPath(), "Z-OpenStorm", Guid.NewGuid().ToString("N"))
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Z-OpenStorm");
         InitializeComponent();
+        HomeColors.Selected += ChooseColor;
+        ZoneColors.Selected += ChooseColor;
         ConfigureControlColors();
         CreateInstruments();
         ModeBox.ItemsSource = ZoneStyle.Effects;
@@ -242,8 +244,7 @@ public sealed partial class MainWindow : Window
         RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup;
         UndoButton.IsEnabled = lighting && !busy && session!.CanUndo;
         DiscardLightButton.IsEnabled = lighting && !busy && HasLightingDraft;
-        bool ready = lighting && !busy && records[0].Power &&
-            ParseColor(HexBox.Text) != null && ModeBox.SelectedIndex >= 0;
+        bool ready = lighting && !busy && records[0].Power && ValidLightingInput;
         bool switchBank = lighting && CanApplyOutput && outputBank != Key.Bank;
         string action = "应用";
         if (switchBank) action = drafts.Count == 0 ? "输出此方案" : "应用并输出";
@@ -330,13 +331,9 @@ public sealed partial class MainWindow : Window
     }
     private ZoneStyle StyleFor(ZoneKey key) => drafts.TryGetValue(key, out var style)
         ? style : records.Single(r => r.Key == key).Style;
-    private static Color? ParseColor(string text)
-    {
-        if (text.Length != 7 || text[0] != '#' || !text[1..].All(Uri.IsHexDigit)) return null;
-        var bytes = Convert.FromHexString(text[1..]);
-        return Color.FromArgb(255, bytes[0], bytes[1], bytes[2]);
-    }
-    private void PaintEditor()
+    private bool invalidHex;
+    private bool ValidLightingInput => !invalidHex && ModeBox.SelectedIndex >= 0;
+    private void PaintEditor(bool updateHex = true)
     {
         syncing = true;
         try
@@ -349,10 +346,16 @@ public sealed partial class MainWindow : Window
             EffectSpeed.Value = style.Speed;
             DirectionBox.SelectedIndex = style.Direction <= 4 ? style.Direction : 0;
             Brightness.Value = Math.Min(100, (int)style.Brightness);
-            BrightnessValue.Text = $"{style.Brightness}%";
-            HexBox.Text = style.Color;
-            Picker.Color = ParseColor(style.Color)!.Value;
-            Swatch.Background = new SolidColorBrush(Picker.Color);
+            HexBox.Visibility = ShowWhen(!style.IsFullColor);
+            if (updateHex)
+            {
+                if (invalidHex) Status.Text = "";
+                invalidHex = false;
+                HexBox.Text = style.IsFullColor ? "" : style.Color;
+            }
+            HomeColors.ShowSelection(style);
+            ZoneColors.ShowSelection(style);
+            HomeSwatch.Background = LightColorPicker.Swatch(style);
             PresetBox.SelectedIndex = HomePresetBox.SelectedIndex = -1;
             PaintLightSwatches(style);
         }
@@ -362,22 +365,20 @@ public sealed partial class MainWindow : Window
     private static string ZoneName(ZoneKey key) => key.Bank == 0 ? $"区域 {key.Zone}" : key.Zone == 0 ? "Logo" : "顶部风扇圈";
     private void PaintLightSwatches(ZoneStyle style)
     {
-        Color Lamp(byte index)
+        Brush Lamp(byte index)
         {
             var lamp = StyleFor(new(Key.Bank, index));
             return !records[0].Power || lamp.Brightness == 0
-                ? Color.FromArgb(255, 114, 114, 114) : ParseColor(lamp.Color)!.Value;
+                ? new SolidColorBrush(Color.FromArgb(255, 114, 114, 114)) : LightColorPicker.Swatch(lamp);
         }
         LogoLabel.Text = ZoneName(new(Key.Bank, 0));
         RingLabel.Text = ZoneName(new(Key.Bank, 1));
-        LogoColor.Background = new SolidColorBrush(Lamp(0));
-        RingColor.Background = new SolidColorBrush(Lamp(1));
+        LogoColor.Background = Lamp(0);
+        RingColor.Background = Lamp(1);
         AutomationProperties.SetName(LogoButton, LogoLabel.Text);
         AutomationProperties.SetName(RingButton, RingLabel.Text);
         HomeBrightness.Value = Math.Min(100, (int)style.Brightness);
-        HomeSwatch.Background = Swatch.Background;
-        HomePicker.Color = Picker.Color;
-        QuickValue.Text = $"{style.Brightness}%";
+        QuickValue.Text = BrightnessValue.Text = $"{style.Brightness}%";
         AnimationControls.Visibility = ShowWhen(style.Mode is not (0 or 5));
         DirectionBox.Visibility = ShowWhen(style.Mode is 2 or 8 or 9 or 10 or 11 or 12);
         EffectSpeed.Visibility = ShowWhen(style.Mode != 11);
@@ -385,39 +386,82 @@ public sealed partial class MainWindow : Window
     }
     private void EditDraft()
     {
-        if (syncing || records.Length == 0) return;
-        BrightnessValue.Text = $"{Brightness.Value:0}%";
-        var color = ParseColor(HexBox.Text);
-        if (color == null || ModeBox.SelectedIndex < 0)
+        if (syncing || records.Length == 0 || ModeBox.SelectedIndex < 0) return;
+        var style = StyleFor(Key) with
         {
-            ApplyButton.IsEnabled = HomeApplyButton.IsEnabled = SaveLightsButton.IsEnabled = false;
-            DiscardLightButton.IsEnabled = true;
-            Status.Text = color == null ? "请输入 #RRGGBB 颜色值" : "请选择灯效";
-            return;
-        }
-        var style = new ZoneStyle(HexBox.Text.ToUpperInvariant(), (byte)Brightness.Value,
-            (byte)ModeBox.SelectedIndex, (byte)EffectSpeed.Value, (byte)Math.Max(0, DirectionBox.SelectedIndex));
-        if (style == records.Single(r => r.Key == Key).Style) drafts.Remove(Key);
-        else drafts[Key] = style;
+            Brightness = (byte)Brightness.Value, Mode = (byte)ModeBox.SelectedIndex,
+            Speed = (byte)EffectSpeed.Value, Direction = (byte)Math.Max(0, DirectionBox.SelectedIndex)
+        };
+        StoreDraft(style);
         syncing = true;
-        Picker.Color = color.Value;
-        Swatch.Background = new SolidColorBrush(color.Value);
-        PaintLightSwatches(style);
-        syncing = false;
-        Status.Text = style.Brightness == 0 && drafts.ContainsKey(Key) ? "亮度为 0%，此灯区将熄灭" :
-            drafts.Count > 0 ? $"待应用 · {drafts.Count} 个灯区" : "";
+        try { PaintLightSwatches(style); }
+        finally { syncing = false; }
         EnableControls();
     }
-    private void EditHex(object sender, TextChangedEventArgs args) => EditDraft();
+    private void StoreDraft(ZoneStyle style)
+    {
+        if (style == records.Single(r => r.Key == Key).Style) drafts.Remove(Key);
+        else drafts[Key] = style;
+        Status.Text = invalidHex ? "请输入六位 HEX 颜色值" :
+            style.Brightness == 0 && drafts.ContainsKey(Key) ? "亮度为 0%，此灯区将熄灭" :
+            drafts.Count > 0 ? $"待应用 · {drafts.Count} 个灯区" : "";
+    }
+    private void SetDraft(ZoneStyle style, bool updateHex = true)
+    {
+        invalidHex = false;
+        StoreDraft(style);
+        PaintEditor(updateHex);
+    }
+    private void EditHex(object sender, TextChangedEventArgs args)
+    {
+        if (syncing || records.Length == 0 || HexBox.Visibility == Visibility.Collapsed) return;
+        var style = StyleFor(Key);
+        if (!invalidHex && HexBox.Text == style.Color) return;
+        if (LightColorPicker.ParseRgb(HexBox.Text) is not Color color)
+        {
+            invalidHex = true;
+            Status.Text = "请输入六位 HEX 颜色值";
+            EnableControls();
+            return;
+        }
+        SetDraft(style.SelectColor(LightPalette.Custom, Hex(color)), updateHex: false);
+    }
     private void EditMode(object sender, SelectionChangedEventArgs args) => EditDraft();
     private void EditBrightness(object sender, RangeBaseValueChangedEventArgs args) => EditDraft();
     private void EditHomeBrightness(object sender, RangeBaseValueChangedEventArgs args)
     {
         if (!syncing && Brightness != null && records.Length > 0) Brightness.Value = args.NewValue;
     }
-    private void PickColor(ColorPicker sender, ColorChangedEventArgs args)
+    private static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+
+    private async void ChooseColor(byte index)
     {
-        if (!syncing && HexBox != null && records.Length > 0) HexBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
+        if (syncing || busy || records.Length == 0) return;
+        var style = StyleFor(Key);
+        if (index != LightPalette.Custom)
+        {
+            SetDraft(style.SelectColor(index));
+            return;
+        }
+        await Work(async () =>
+        {
+            var initial = style.IsFullColor || (style.Brightness == 0 && style.Color is "#010101" or "#000000")
+                ? Microsoft.UI.Colors.White : LightColorPicker.ParseRgb(style.Color)!.Value;
+            var picker = new ColorPicker
+            {
+                Color = initial, PreviousColor = initial, IsAlphaEnabled = false,
+                IsColorSliderVisible = true, IsMoreButtonVisible = false,
+                IsColorChannelTextInputVisible = true, IsHexInputVisible = true,
+                ColorSpectrumComponents = ColorSpectrumComponents.HueSaturation
+            };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = PageGrid.XamlRoot, Title = "自定义颜色", Content = picker,
+                PrimaryButtonText = "确定", CloseButtonText = "取消"
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !closed)
+                SetDraft(style.SelectColor(LightPalette.Custom, Hex(picker.Color)));
+        });
     }
     private void Darken(object sender, RoutedEventArgs args) => Brightness.Value = 0;
     private void DiscardLights(object sender, RoutedEventArgs args)
@@ -483,13 +527,11 @@ public sealed partial class MainWindow : Window
     private void ChoosePreset(object sender, SelectionChangedEventArgs args)
     {
         if (syncing || sender is not ComboBox { SelectedItem: Preset preset } || records.Length == 0) return;
-        drafts[Key] = preset.Style;
-        PaintEditor();
-        EditDraft();
+        SetDraft(preset.Style);
     }
     private async void SavePreset(object sender, RoutedEventArgs args) => await Work(async () =>
     {
-        if (ParseColor(HexBox.Text) == null || ModeBox.SelectedIndex < 0) throw new FormatException("请先选择有效的颜色和灯效。");
+        if (!ValidLightingInput) throw new FormatException("请先选择有效的颜色和灯效。");
         var name = new TextBox { Header = "名称", MaxLength = 64 };
         var dialog = new ContentDialog { XamlRoot = PageGrid.XamlRoot, Title = "保存灯光预设", Content = name,
             PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };

@@ -21,6 +21,14 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <SolidColorBrush x:Key="StormAccent" Color="#58D5FA"/>
+            <LinearGradientBrush x:Key="FullColorBrush" StartPoint="0,0.3" EndPoint="1,0.7">
+                <GradientStop Color="#FF3048" Offset="0"/>
+                <GradientStop Color="#FFB400" Offset="0.2"/>
+                <GradientStop Color="#49F569" Offset="0.4"/>
+                <GradientStop Color="#00EAFF" Offset="0.6"/>
+                <GradientStop Color="#5365FF" Offset="0.8"/>
+                <GradientStop Color="#FF3192" Offset="1"/>
+            </LinearGradientBrush>
             <Style x:Key="StormAction" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
                 <Setter Property="Background" Value="{StaticResource StormAccent}"/>
                 <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>

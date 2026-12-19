@@ -55,7 +55,15 @@ public sealed partial class MainWindow
 
     private void LayoutLighting(object sender, SizeChangedEventArgs args)
     {
-        if (LightEditor != null) ArrangePair(LightingLayout, ZonePanel, LightEditor, args.NewSize.Width >= 640, new GridLength(216));
+        if (LightEditor != null) ArrangePair(LightingLayout, ZonePanel, LightEditor, args.NewSize.Width >= 598, new GridLength(208));
+    }
+
+    private void LayoutLightValues(object sender, SizeChangedEventArgs args)
+    {
+        bool compact = args.NewSize.Width < 435;
+        Grid.SetRow(LightLevel, compact ? 1 : 0);
+        Grid.SetColumn(LightLevel, compact ? 0 : 2);
+        Grid.SetColumnSpan(LightLevel, compact ? 3 : 1);
     }
 
     private void LayoutProfiles(object sender, SizeChangedEventArgs args)
