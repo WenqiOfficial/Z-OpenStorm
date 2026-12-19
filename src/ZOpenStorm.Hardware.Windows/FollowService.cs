@@ -10,6 +10,10 @@ public sealed class FollowService : IAsyncDisposable
     private readonly CancellationTokenSource cancellation = new();
     private readonly Task loop;
     private volatile string status = "";
+    private volatile int levelSent = -1;
+    private volatile int bankSent = -1;
+    public byte? Level => levelSent is int value and >= 0 ? (byte)value : null;
+    public byte? Bank => bankSent is int value and >= 0 ? (byte)value : null;
     public string Status => status;
     public FollowService(DeviceSession session, bool load, bool audio, string? endpointId = null)
     {
@@ -33,7 +37,7 @@ public sealed class FollowService : IAsyncDisposable
             {
                 nextCheck = now + 1000;
                 conflict = !session.Identity.Demo && DeviceCatalog.FireStormRunning();
-                if (conflict) { sentBank = null; sentLevel = null; }
+                if (conflict) { sentBank = null; sentLevel = null; levelSent = bankSent = -1; }
                 if (!conflict && load)
                 {
                     try
@@ -44,6 +48,7 @@ public sealed class FollowService : IAsyncDisposable
                             var bank = DeviceSession.OutputBank(pstate);
                             if (bank != sentBank && !token.IsCancellationRequested) session.RequestBank(bank);
                             sentBank = bank;
+                            bankSent = bank;
                             output = bank == 0 ? "已请求待机输出" : "已请求负载输出";
                         }
                         else { output = "P-State 暂不可用"; sentBank = null; }
@@ -62,7 +67,11 @@ public sealed class FollowService : IAsyncDisposable
                 {
                     var peak = session.Identity.Demo ? (Math.Sin(now / 550d) + 1) / 2 : endpoint.Read();
                     var level = DeviceSession.Envelope(peak);
-                    if (level != sentLevel && session.TrySendEnvelope(level)) sentLevel = level;
+                    if (level != sentLevel && session.TrySendEnvelope(level))
+                    {
+                        sentLevel = level;
+                        levelSent = level;
+                    }
                     audioState = "音乐跟随中";
                 }
                 catch (Exception ex)

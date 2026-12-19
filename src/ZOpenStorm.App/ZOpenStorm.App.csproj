@@ -16,7 +16,7 @@
   <ItemGroup>
     <Content Update="Assets/OpenStorm.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" GeneratePathProperty="true" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
     <ProjectReference Include="../ZOpenStorm.Hardware.Windows/ZOpenStorm.Hardware.Windows.csproj" />
   </ItemGroup>
@@ -34,8 +34,10 @@
   </PropertyGroup>
   <ItemGroup>
     <NativeSource Include="../Native/*;Assets/OpenStorm.ico" />
+    <None Include="$(NativeOut)\StormScene.dll" Link="StormScene.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../models/*.glb" Link="Assets/Models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="BuildNative" BeforeTargets="PrepareForBuild" Inputs="@(NativeSource)" Outputs="$(NativeOut)\Z-OpenStorm.exe">
-    <Exec Command="&quot;$(MSBuildProjectDirectory)\..\Native\build.cmd&quot; &quot;$(NativeOut)&quot;" />
+  <Target Name="BuildNative" BeforeTargets="PrepareForBuild" Inputs="@(NativeSource);$(MSBuildProjectFullPath)" Outputs="$(NativeOut)\Z-OpenStorm.exe;$(NativeOut)\StormScene.dll">
+    <Exec Command="&quot;$(MSBuildProjectDirectory)\..\Native\build.cmd&quot; &quot;$(NativeOut)&quot; &quot;$(PkgMicrosoft_WindowsAppSDK_WinUI)\include&quot;" />
   </Target>
 </Project>
