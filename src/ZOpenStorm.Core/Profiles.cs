@@ -1,15 +1,28 @@
+using System.Text.Json.Serialization;
+
 namespace ZOpenStorm.Core;
 
 public sealed record ProfileZone(ZoneKey Key, ZoneStyle Style);
+public sealed record ProfileValue(TuningParameter Parameter, int Value);
 
 public sealed record LightingProfile(Guid Id, string Name, string Device, bool? Power, ProfileZone[] Zones)
 {
-    public static LightingProfile Capture(string name, string device, ZoneRecord[] records)
+    public ProfileValue[] Tuning { get; init; } = [];
+    public FanSchedule[]? Cooling { get; init; }
+    [JsonIgnore] public bool HasLighting => Power.HasValue || Zones.Length != 0;
+    [JsonIgnore] public bool HasControls => Tuning.Length > 0 || Cooling != null;
+
+    public static LightingProfile Capture(string name, string device, ZoneRecord[] records,
+        TuningRange[]? tuning = null, FanSchedule[]? cooling = null)
     {
-        if (records.Length != 6) throw new InvalidOperationException("灯光记录尚未读取。");
-        var profile = new LightingProfile(Guid.NewGuid(), name.Trim(), device, records[0].Power,
+        if (records.Length is not (0 or 6)) throw new InvalidOperationException("灯光记录尚未读取。");
+        var profile = new LightingProfile(Guid.NewGuid(), name.Trim(), device, records.FirstOrDefault()?.Power,
             records.Where(record => record.Key.Zone < 2 && record.Style is { Mode: <= 12, Brightness: <= 100, Speed: <= 100, Direction: <= 4 })
-                .Select(record => new ProfileZone(record.Key, record.Style)).ToArray());
+                .Select(record => new ProfileZone(record.Key, record.Style)).ToArray())
+        {
+            Tuning = tuning?.Select(range => new ProfileValue(range.Parameter, range.Current)).ToArray() ?? [],
+            Cooling = cooling
+        };
         profile.Validate(device);
         return profile;
     }
@@ -17,15 +30,23 @@ public sealed record LightingProfile(Guid Id, string Name, string Device, bool? 
     public void Validate(string device)
     {
         if (Id == Guid.Empty || Name is not { Length: >= 1 and <= 64 } || Name != Name.Trim() ||
-            Device != device || Zones is null || Zones.Length > 4 || (Zones.Length == 0 && !Power.HasValue) ||
+            Device != device || Zones is null || Zones.Length > 4 || Tuning == null || (!HasLighting && !HasControls) ||
+            Tuning.Any(item => item == null || !Enum.IsDefined(item.Parameter)) ||
+            Tuning.DistinctBy(item => item.Parameter).Count() != Tuning.Length ||
+            (Cooling != null && (Cooling.Any(item => item == null) || Cooling.DistinctBy(item => item.Channel).Count() != Cooling.Length)) ||
             Zones.Any(zone => zone?.Style == null || zone.Key.Zone >= 2) ||
             Zones.Select(zone => zone.Key).Distinct().Count() != Zones.Length)
             throw new InvalidDataException("设备方案无效或与当前显卡不匹配。");
         foreach (var zone in Zones) zone.Style.Validate();
+        if (Cooling != null)
+            foreach (var schedule in Cooling) schedule.Validate(new(32, 0, 100));
     }
 
-    public bool Matches(ZoneRecord[] records) => records.Length == 6 &&
-        records.Zip(Target(records)).All(pair => pair.First.Matches(pair.Second));
+    public bool Matches(ZoneRecord[] records, TuningRange[]? tuning = null, FanSchedule[]? cooling = null) =>
+        (!HasLighting || (records.Length == 6 && records.Zip(Target(records)).All(pair => pair.First.Matches(pair.Second)))) &&
+        Tuning.All(value => tuning?.Any(range => range.Parameter == value.Parameter && range.Current == value.Value) == true) &&
+        (Cooling == null || (cooling != null && Cooling.Length == cooling.Length && Cooling.All(saved =>
+            cooling.Any(current => current.Channel == saved.Channel && current.Points.SequenceEqual(saved.Points)))));
 
     internal ZoneRecord[] Target(ZoneRecord[] records)
     {

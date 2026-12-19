@@ -52,6 +52,16 @@ internal sealed unsafe partial class Nvml
 
         public void SetDuty(uint channel, int percent) => SetCurve(channel, [new(0, percent)]);
 
+        public FanSchedule[] Capture()
+        {
+            lock (gate)
+            {
+                if (recovering) throw new InvalidOperationException("正在恢复自动散热。");
+                return schedules.OrderBy(item => item.Key)
+                    .Select(item => new FanSchedule(item.Key, [.. item.Value])).ToArray();
+            }
+        }
+
         public void SetCurve(uint channel, IReadOnlyList<CurvePoint> points)
         {
             if (channel >= Limits.Count || points.Count == 0) throw new ArgumentOutOfRangeException(nameof(channel));

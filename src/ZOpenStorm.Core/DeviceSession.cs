@@ -53,7 +53,81 @@ public sealed class DeviceSession(IStormDevice device, LocalStore store)
     public ZoneRecord[] ApplyProfile(LightingProfile profile)
     {
         profile.Validate(Identity.Key);
-        return Change(profile.Target);
+        if (profile.HasLighting)
+        {
+            RequireLighting();
+            if (RecoveryPending) throw new InvalidOperationException("上次操作中断，请先撤销。");
+        }
+        if (!profile.HasControls) return Change(profile.Target);
+
+        var ranges = profile.Tuning.Length == 0 ? [] : Tuning();
+        var changes = new List<(TuningRange Before, int Target)>();
+        foreach (var value in profile.Tuning)
+        {
+            var range = ranges.SingleOrDefault(item => item.Parameter == value.Parameter);
+            if (range == null || value.Value < range.Minimum || value.Value > range.Maximum)
+                throw new InvalidOperationException("方案与当前驱动的调节范围不匹配。");
+            if (range.Current != value.Value) changes.Add((range, value.Value));
+        }
+
+        // The fan timer takes its own lock before the device mutex. Keep that order during a switch.
+        if (profile.Cooling == null) return ApplyParameters(profile, changes);
+        var fans = Fans ?? throw new NotSupportedException("当前设备无法设置风扇。");
+        foreach (var schedule in profile.Cooling) schedule.Validate(fans.Limits);
+        var previous = fans.Capture();
+        try
+        {
+            SetCooling(fans, previous, profile.Cooling);
+            return ApplyParameters(profile, changes);
+        }
+        catch (Exception failure)
+        {
+            try { SetCooling(fans, fans.Capture(), previous); }
+            catch (Exception ex)
+            {
+                fans.ReleaseControl();
+                throw new IOException($"{failure.Message} 原散热策略恢复失败，已恢复自动控制 · {ex.Message}");
+            }
+            throw;
+        }
+    }
+
+    private ZoneRecord[] ApplyParameters(LightingProfile profile, List<(TuningRange Before, int Target)> changes) => Locked(() =>
+    {
+        int applied = 0;
+        try
+        {
+            foreach (var change in changes)
+            {
+                device.Tuning!.Apply(change.Before, change.Target);
+                applied++;
+            }
+            return profile.HasLighting ? Change(profile.Target) : Array.Empty<ZoneRecord>();
+        }
+        catch (Exception failure)
+        {
+            var errors = new List<string>();
+            for (int i = applied - 1; i >= 0; i--)
+            {
+                var (before, target) = changes[i];
+                try { device.Tuning!.Apply(before with { Current = target }, before.Current); }
+                catch (Exception ex) { errors.Add(ex.Message); }
+            }
+            if (errors.Count != 0) throw new IOException($"{failure.Message} 部分参数恢复失败 · {string.Join(" · ", errors)}");
+            throw;
+        }
+    });
+
+    private static void SetCooling(IFanControl fans, FanSchedule[] active, FanSchedule[] target)
+    {
+        foreach (var schedule in target)
+        {
+            var existing = active.FirstOrDefault(item => item.Channel == schedule.Channel);
+            if (existing == null || !existing.Points.SequenceEqual(schedule.Points))
+                fans.SetCurve(schedule.Channel, schedule.Points);
+        }
+        foreach (var previous in active)
+            if (!target.Any(item => item.Channel == previous.Channel)) fans.RestoreAutomatic(previous.Channel);
     }
     public ZoneRecord[] RestoreOriginal() => Change(_ => Validate(store.Load<Snapshot>("original")
         ?? throw new InvalidOperationException("尚无本卡原始快照。")), restore: true);

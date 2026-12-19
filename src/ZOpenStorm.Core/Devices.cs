@@ -43,11 +43,30 @@ public sealed record Telemetry(DateTimeOffset Time, int? Celsius, IReadOnlyList<
 public enum FanMode { Automatic, Manual, Curve }
 public sealed record CurvePoint(int Celsius, int DutyPercent);
 public sealed record FanLimits(int Count, int MinPercent, int MaxPercent);
+public sealed record FanSchedule(uint Channel, CurvePoint[] Points)
+{
+    public static IReadOnlyList<int> Temperatures { get; } = Array.AsReadOnly(new[] { 35, 50, 65, 80 });
+
+    public void Validate(FanLimits limits)
+    {
+        if (Channel >= limits.Count || Points is not { Length: 1 or 4 })
+            throw new InvalidDataException("风扇通道或曲线长度无效。");
+        for (int i = 0; i < Points.Length; i++)
+        {
+            var point = Points[i];
+            if (point == null || point.Celsius != (Points.Length == 1 ? 0 : Temperatures[i]) ||
+                point.DutyPercent < limits.MinPercent || point.DutyPercent > limits.MaxPercent ||
+                (i > 0 && point.DutyPercent < Points[i - 1].DutyPercent))
+                throw new InvalidDataException("请检查曲线温度和占空比，转速应保持或升高。");
+        }
+    }
+}
 public interface IFanControl : IDisposable
 {
     FanLimits Limits { get; }
     bool Active { get; }
     string Status { get; }
+    FanSchedule[] Capture();
     void ReleaseControl();
     void RestoreAutomatic(uint channel);
     void SetDuty(uint channel, int percent);

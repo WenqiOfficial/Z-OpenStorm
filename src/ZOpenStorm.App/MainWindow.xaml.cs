@@ -222,9 +222,10 @@ public sealed partial class MainWindow : Window
         OutputIdleButton.IsEnabled = OutputLoadButton.IsEnabled = OutputButton.IsEnabled;
         LoadSwitch.IsEnabled = MusicSwitch.IsEnabled = lighting && !busy && !paused;
         TrayButton.IsEnabled = follower != null;
-        LightingNav.IsEnabled = ProfilesNav.IsEnabled = lighting;
+        LightingNav.IsEnabled = lighting;
+        ProfilesNav.IsEnabled = CanProfile;
         PerformanceNav.IsEnabled = session != null;
-        EnableProfileControls(lighting && !busy);
+        EnableProfileControls();
     }
     private void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
@@ -361,13 +362,18 @@ public sealed partial class MainWindow : Window
         if (!syncing && HexBox != null && records.Length > 0) HexBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
     }
     private void Darken(object sender, RoutedEventArgs args) => Brightness.Value = 0;
-    private async Task UpdateRecords(Func<ZoneRecord[]> operation, string message, bool discardDrafts = true)
+    private async Task UpdateRecords(Func<ZoneRecord[]> operation, string message, bool discardDrafts = true, bool editLighting = true)
     {
         if (session == null) return;
         writingRecords = true;
-        try { records = await Task.Run(operation); }
+        try
+        {
+            var updated = await Task.Run(operation);
+            if (editLighting) records = updated;
+        }
         catch
         {
+            if (!editLighting) throw;
             try { records = await Task.Run(session.ReadRecords); }
             catch { records = []; reconnect = true; }
             if (!closed && records.Length > 0) PaintEditor();
@@ -375,8 +381,8 @@ public sealed partial class MainWindow : Window
         }
         finally { writingRecords = false; }
         if (closed) return;
-        if (discardDrafts) drafts.Clear();
-        PaintEditor();
+        if (editLighting && discardDrafts) drafts.Clear();
+        if (editLighting) PaintEditor();
         Status.Text = message;
         UpdateProfileState();
     }
@@ -528,7 +534,16 @@ public sealed partial class MainWindow : Window
     private void DisplaySensors(Telemetry reading)
     {
         sample = reading;
-        if (session?.Fans is { Status.Length: > 0 } control) FanState.Text = control.Status;
+        if (session?.Fans is { Status.Length: > 0 } control)
+        {
+            if (!control.Active && currentCooling.Length > 0)
+            {
+                currentCooling = [];
+                DisplayCooling();
+                UpdateProfileState();
+            }
+            FanState.Text = control.Status;
+        }
         stage?.Sample(reading);
         StageClock.Text = Metric(reading.Performance?.CoreMhz, " MHz");
         StageTemp.Text = Temperature.Text = reading.Celsius.HasValue ? $"{reading.Celsius} °C" : "—";

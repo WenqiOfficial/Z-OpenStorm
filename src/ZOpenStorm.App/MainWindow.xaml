@@ -209,9 +209,14 @@
                                         <Slider x:Name="FanDuty" Foreground="{StaticResource StormAccent}" ValueChanged="DutyChanged" AutomationProperties.Name="占空比"/>
                                         <TextBlock x:Name="DutyValue" Grid.Column="1" VerticalAlignment="Center" FontSize="20"/>
                                     </Grid>
-                                    <Grid x:Name="CurveEditor" ColumnSpacing="12" Visibility="Collapsed">
-                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                    </Grid>
+                                    <StackPanel x:Name="CurvePanel" Spacing="8" Visibility="Collapsed">
+                                        <Canvas x:Name="CurveChart" Height="92" SizeChanged="ResizeCoolingChart"
+                                                AutomationProperties.Name="温度与风扇占空比曲线"/>
+                                        <Grid x:Name="CurveEditor" ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        </Grid>
+                                        <TextBlock x:Name="CurveHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    </StackPanel>
                                     <TextBlock x:Name="FanState" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                     <Button x:Name="ApplyFanButton" Content="应用散热策略" Style="{StaticResource StormAction}" Click="ApplyCooling"/>
                                 </StackPanel>
