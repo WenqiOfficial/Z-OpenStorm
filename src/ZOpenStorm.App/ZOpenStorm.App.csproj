@@ -29,4 +29,13 @@
       </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
+  <PropertyGroup>
+    <NativeOut>$(MSBuildProjectDirectory)\obj\$(Configuration)\native</NativeOut>
+  </PropertyGroup>
+  <ItemGroup>
+    <NativeSource Include="../Native/*;Assets/OpenStorm.ico" />
+  </ItemGroup>
+  <Target Name="BuildNative" BeforeTargets="PrepareForBuild" Inputs="@(NativeSource)" Outputs="$(NativeOut)\Z-OpenStorm.exe">
+    <Exec Command="&quot;$(MSBuildProjectDirectory)\..\Native\build.cmd&quot; &quot;$(NativeOut)&quot;" />
+  </Target>
 </Project>

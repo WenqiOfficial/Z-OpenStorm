@@ -52,6 +52,7 @@ public sealed partial class MainWindow : Window
             else if (preferences.CloseToTray && !exiting && TryHideToTray()) e.Cancel = true;
             else readCancellation?.Cancel();
         };
+        AppWindow.Changed += (_, _) => UpdateVisibility();
         Closed += OnClosed;
     }
 
@@ -72,7 +73,7 @@ public sealed partial class MainWindow : Window
         if (!closed)
         {
             timer.Start();
-            if (preferences.StartMinimized && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            if (preferences.StartMinimized && !Resuming && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
                 presenter.Minimize();
         }
     }
@@ -428,9 +429,15 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (TryLeaveIdleIcon())
+            {
+                DispatcherQueue.TryEnqueue(Close);
+                return true;
+            }
             tray ??= new TrayIcon(this, async () => { await Work(PauseBackground); ShowWindow(); }, RequestExit);
             tray.Show();
             AppWindow.Hide();
+            UpdateVisibility();
             return true;
         }
         catch (Exception ex) { Warning(ex.Message); return false; }
@@ -441,6 +448,19 @@ public sealed partial class MainWindow : Window
         AppWindow.Show();
         Activate();
     }
+    private bool background;
+    private void UpdateVisibility()
+    {
+        if (closed) return;
+        bool hidden = !AppWindow.IsVisible || AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter
+            { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
+        if (background == hidden) return;
+        background = hidden;
+        timer.Stop();
+        if (!hidden || profiles.Automatic) timer.Start();
+        if (!hidden) Poll(this, EventArgs.Empty);
+    }
+
     private void AddChannel(uint id)
     {
         if (fanRows.ContainsKey(id)) return;
@@ -479,6 +499,11 @@ public sealed partial class MainWindow : Window
     private async void Poll(object? sender, object args)
     {
         if (closed) return;
+        if (background)
+        {
+            await CheckAutomaticProfile();
+            return;
+        }
         if (sample.IsStale(DateTimeOffset.UtcNow)) DisplaySensors(Telemetry.Unavailable);
         if (busy || polling) return;
         if (reconnect) { await Work(Scan, cancellable: true); return; }
@@ -487,7 +512,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var reading = await Task.Run(current.SampleRecent);
-            if (!closed && ReferenceEquals(current, session)) DisplaySensors(reading);
+            if (!closed && !background && ReferenceEquals(current, session)) DisplaySensors(reading);
         }
         catch (Exception ex)
         {

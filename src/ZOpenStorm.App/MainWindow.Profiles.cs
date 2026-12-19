@@ -207,7 +207,7 @@ public sealed partial class MainWindow
         try
         {
             var snapshot = profiles;
-            var choice = await Task.Run(() => snapshot.AutomaticTarget(DeviceCatalog.ProgramRunning));
+            var choice = await Task.Run(() => DeviceCatalog.AutomaticTarget(snapshot));
             if (closed || busy || paused || HasLightingDraft || session != current || profiles != snapshot ||
                 (automaticEvaluated && automaticTarget == choice)) return;
             if (choice is not { } id) { automaticEvaluated = true; automaticTarget = null; return; }

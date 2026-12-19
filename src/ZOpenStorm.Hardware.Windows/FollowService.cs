@@ -25,6 +25,7 @@ public sealed class FollowService : IAsyncDisposable
         bool conflict = false, bound = false;
         byte? sentBank = null, sentLevel = null;
         string output = "", audioState = "";
+        (bool, string, string) previous = default;
         while (!token.IsCancellationRequested)
         {
             var now = clock.ElapsedMilliseconds;
@@ -73,8 +74,13 @@ public sealed class FollowService : IAsyncDisposable
                     endpoint.Dispose();
                 }
             }
-            status = conflict ? "FireStorm 正在运行，跟随已暂停" : string.Join(" · ", new[] { output, audioState }.Where(s => s.Length > 0));
-            if (token.WaitHandle.WaitOne(audio ? 10 : 1000)) break;
+            if (previous != (conflict, output, audioState))
+            {
+                previous = (conflict, output, audioState);
+                status = conflict ? "FireStorm 正在运行，跟随已暂停" : output.Length == 0 ? audioState :
+                    audioState.Length == 0 ? output : $"{output} · {audioState}";
+            }
+            if (token.WaitHandle.WaitOne(audio && !conflict && (bound || session.Identity.Demo) ? 20 : 1000)) break;
         }
     }
     public async ValueTask DisposeAsync()

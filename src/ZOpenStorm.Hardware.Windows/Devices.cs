@@ -44,20 +44,24 @@ public static class DeviceCatalog
         return processes.Length > 0;
     }
 
-    public static bool ProgramRunning(string path)
+    public static Guid? AutomaticTarget(ProfileLibrary profiles)
     {
-        var candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path));
+        var names = profiles.Rules.Where(rule => rule.Enabled)
+            .Select(rule => Path.GetFileNameWithoutExtension(rule.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (names.Count == 0) return profiles.AutomaticTarget(_ => false);
+        var running = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = Process.GetProcesses();
         try
         {
             foreach (var process in candidates)
             {
                 try
                 {
-                    if (string.Equals(process.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (names.Contains(process.ProcessName) && process.MainModule?.FileName is { } path) running.Add(path);
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
             }
-            return false;
+            return profiles.AutomaticTarget(running.Contains);
         }
         finally { foreach (var process in candidates) process.Dispose(); }
     }

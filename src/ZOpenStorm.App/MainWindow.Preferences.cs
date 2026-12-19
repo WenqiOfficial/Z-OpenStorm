@@ -18,6 +18,22 @@ public sealed partial class MainWindow
     private string PreferencesPath => Path.Combine(settingsRoot, "interface.json");
     private bool syncingPreferences = true;
     private bool exiting;
+    private static readonly string Launcher = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Z-OpenStorm.exe"));
+    private static bool Portable => Path.GetFileName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)) == "Runtime" && File.Exists(Launcher);
+    private static bool Resuming => Environment.GetCommandLineArgs().Contains("--resume");
+
+    private bool TryLeaveIdleIcon()
+    {
+        if (!Portable || demo || busy || checkingProfiles || paused || follower != null || HasLightingDraft ||
+            profiles.Automatic || profileLoadError || profileFault || discovery.Devices.Count > 1) return false;
+
+        var signal = $@"Local\ZOpenStorm-{Guid.NewGuid():N}";
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+        using var icon = System.Diagnostics.Process.Start(Launcher, "--idle " + signal);
+        if (icon == null || !ready.WaitOne(1500)) return false;
+        exiting = true;
+        return true;
+    }
     private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     private void ResizeInitialWindow()
@@ -114,7 +130,7 @@ public sealed partial class MainWindow
         {
             using var key = Registry.CurrentUser.CreateSubKey(StartupKey);
             if (LoginSwitch.IsOn)
-                key.SetValue("Z-OpenStorm", $"\"{Environment.ProcessPath}\"");
+                key.SetValue("Z-OpenStorm", $"\"{(Portable ? Launcher : Environment.ProcessPath)}\"");
             else
                 key.DeleteValue("Z-OpenStorm", false);
         }
