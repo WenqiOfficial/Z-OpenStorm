@@ -68,6 +68,13 @@ Pixel model(Vertex v)
     p.local = pos;
     pos.z += v.part.z * viewport.y;
     pos = camera(pos);
+    pos.x += v.part.z * viewport.y * .96;
+    if (p.group == 5) {
+        float3 chip = p.local - float3(-.018,0,-.017);
+        float3 inset = float3(rotate(chip.xy, -.24)*1.52, chip.z) + float3(-.085,-.031,.145);
+        pos = lerp(pos, inset, viewport.y);
+        v.normal = lerp(v.normal, float3(0,0,1)*sign(v.normal.z), viewport.y*.4);
+    }
     p.normal = camera(v.normal);
     p.color = v.color;
     p.surface = v.surface;
@@ -136,11 +143,13 @@ float4 shade(Pixel p) : SV_TARGET
     float metal = p.surface.x, roughness = p.surface.y;
     float specular = pow(saturate(dot(r,normalize(float3(-.65,.65,.54)))),lerp(80,5,roughness));
     float strip = exp(-abs(r.y - .31*r.x + p.local.x*3 - .46)*lerp(24,4,roughness));
-    float3 base = p.color * (.39 + softbox*.72 + .12*sin(p.local.x*22));
+    float3 base = p.color * (.46 + softbox*.74 + .12*sin(p.local.x*22));
     float3 lit = base + (.54*specular + .31*strip)*lerp(.26, .48+p.color,metal)*(1-.72*roughness);
-    lit += (.02 + .19*edge + .115*saturate(-n.y))*accent.rgb;
-    if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.16 + viewport.w*.55);
-    if (p.group == 6) lit += .09*telemetry.w*accent.rgb;
+    lit += (.02 + .28*edge + .115*saturate(-n.y))*accent.rgb;
+    float sheen = exp(-abs(p.local.x - .58*p.local.y - .09)*22);
+    lit += (.025 + .15*metal)*sheen*float3(.78,.85,1);
+    if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.08 + viewport.w*.32);
+    if (p.group == 6) lit = lit*.72 + .09*telemetry.w*accent.rgb;
     if (p.local.y > .049 && abs(p.local.x-.03)<.045)
         lit += logo.rgb*.18*exp(-abs(p.local.z-.008)*120);
     return float4(lit*outputState.w,1);

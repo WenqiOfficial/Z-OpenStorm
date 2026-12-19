@@ -156,6 +156,20 @@ for x in (-48, 66):
     ring(gunmetal, x, 0, -34, 33, 4, 5, 8)
     ring(chrome, x, 0, -34.5, 30, 1.2, 1)
 
+for side in (-1, 1):
+    for sign in (-1, 1):
+        corner = [(137, 50), (146, 42), (146, 6), (140, 12), (140, 39), (129, 50)]
+        shell(gunmetal, [(x*side,y*sign) for x,y in corner], -27, 1.5, .4)
+        for i in range(6):
+            x = (95+5*i)*side
+            y = 25*sign
+            shell(gunmetal, [(x,y), (x+2*side,y), (x+9*side,5*sign), (x+7*side,5*sign)], -26, .6)
+for x in (-121, 17, 118):
+    for y in (-38, 38):
+        disc(graphite, x, y, -27, 4, 2, 20)
+        disc(steel, x, y, -27.5, 2.2, 1, 6)
+        box(black, x, y, -28, 3, .65, 1)
+
 part("ring")
 for x in (-48, 66):
     ring("FBFFFF", x, 0, -35, 28, 2.4, 2)
@@ -183,6 +197,7 @@ for x in (-97, 2, 101):
     ring(black, x, 0, 12.5, 49, 4, 13)
     ring(gunmetal, x, 0, 25.5, 48.5, 2.5, 1)
     ring(steel, x, 0, 26.5, 46.3, .7, .5)
+    ring(graphite, x, 0, 26.5, 48.4, 1.6, .6)
 box(black, 33, 55, -1, 78, 5, 21, 1)
 box(graphite, -69, 55, 1, 102, 3, 17)
 
@@ -221,12 +236,13 @@ def rotor(name, x, radius, z, direction):
             h = (1.9 - v*5.2 + 1.4*sin(v*3.14) + u*1.6) * direction
             return (*polar(0, 0, r, angle), h)
         for i in range(8):
-            for j in range(4):
-                face(gunmetal if j == 0 else graphite, point(i/8, j/4), point((i+1)/8, j/4),
-                     point((i+1)/8, (j+1)/4), point(i/8, (j+1)/4))
+            for j in range(6):
+                face(gunmetal if j == 0 else graphite, point(i/8, j/6), point((i+1)/8, j/6),
+                     point((i+1)/8, (j+1)/6), point(i/8, (j+1)/6))
     disc(black, 0, 0, -5, radius*.327, 10)
     ring(steel, 0, 0, 5*direction, radius*.308, .75, .6*direction)
     disc(graphite, 0, 0, 5*direction, radius*.274, .75*direction)
+    ring(gunmetal, 0, 0, 5.8*direction, radius*.239, .4, .22*direction)
     for side in (-1, 1):
         shell(chrome, [(a*side*radius/45, b*side*radius/45) for a,b in
                        [(-8,6),(8,6),(-2,-2),(0,3),(-6,3)]], 6*direction, .3*direction)

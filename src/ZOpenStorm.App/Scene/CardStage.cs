@@ -73,7 +73,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
             {
                 View.Logo => new(1.33f, .14f, -.08f, 12.1f),
                 View.Rings => new(2.66f, -.31f, -.085f, 11.2f),
-                View.Performance => new(.46f, 1.01f, -.08f, 7.7f),
+                View.Performance => new(.49f, 1.05f, -.08f, 7.15f),
                 View.Profiles => new(.72f, -.46f, -.14f, 10.1f),
                 View.Settings => new(.51f, .46f, .08f, 8.6f),
                 _ => new(.46f, .44f, .095f, 11.25f)
