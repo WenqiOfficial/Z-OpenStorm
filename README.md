@@ -36,3 +36,11 @@ dotnet publish src/ZOpenStorm.App -c Release -p:PublishProfile=win-x64
 ```
 
 发布包位于 `artifacts/publish`。模型生成工具只在修改内置模型时使用。
+
+### 离线预览界面
+
+在仓库根目录运行以下命令。开发专用进程直接排版 WinUI 页面，窗口保持隐藏，使用回放设备和示例调节范围。五页的 1200 × 800 和 640 × 800 首屏图写入 `artifacts/layouts`。3D 区域使用仓库中的静态模型渲染图，灯色和转速以运行时为准。
+
+```powershell
+dotnet build src/ZOpenStorm.App -c Release -p:StormPreview=true -t:PreviewLayouts
+```

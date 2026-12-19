@@ -37,6 +37,19 @@
     <None Include="$(NativeOut)\StormScene.dll" Link="StormScene.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../models/openstorm.glb" Link="Assets/Models/openstorm.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(StormPreview)' == 'true'">
+    <DefineConstants>$(DefineConstants);STORM_PREVIEW</DefineConstants>
+    <OutputPath>bin/LayoutPreview/$(Configuration)/</OutputPath>
+    <IntermediateOutputPath>obj/LayoutPreview/$(Configuration)/</IntermediateOutputPath>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StormPreview)' == 'true'">
+    <Compile Include="../../tools/LayoutPreview.cs" Link="LayoutPreview.cs" />
+    <LayoutPage Include="home;performance;lighting;profiles;settings" />
+  </ItemGroup>
+  <Target Name="PreviewLayouts" DependsOnTargets="Build" Condition="'$(StormPreview)' == 'true'">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../.." Timeout="15000" Command="&quot;$(TargetDir)$(TargetName).exe&quot; %(LayoutPage.Identity)" />
+  </Target>
   <Target Name="BuildNative" BeforeTargets="PrepareForBuild" Inputs="@(NativeSource);$(MSBuildProjectFullPath)" Outputs="$(NativeOut)\Z-OpenStorm.exe;$(NativeOut)\StormScene.dll">
     <Exec Command="&quot;$(MSBuildProjectDirectory)\..\Native\build.cmd&quot; &quot;$(NativeOut)&quot; &quot;$(PkgMicrosoft_WindowsAppSDK_WinUI)\include&quot;" />
   </Target>
