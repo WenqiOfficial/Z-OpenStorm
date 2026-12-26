@@ -45,17 +45,21 @@ internal sealed class N515cLighting(NvApi api, nint handle) : ILightingControlle
     }
     public void WriteZone(ZoneRecord record)
     {
+        N515cWritePolicy.ValidateZone(record);
+        if (DeviceCatalog.FireStormRunning()) throw new InvalidOperationException("请先退出 FireStorm。");
         api.Transfer(handle, 0x92, false, 0xa0, record.Frame());
     }
     public void SetPower(bool enabled)
     {
-        var frame = new byte[30];
-        frame[0] = enabled ? (byte)1 : (byte)0;
+        var frame = N515cWritePolicy.GateFrame(ReadZone(new(0, 0)), enabled);
+        if (frame == null) return;
+        if (DeviceCatalog.FireStormRunning()) throw new InvalidOperationException("请先退出 FireStorm。");
         api.Transfer(handle, 0x92, false, 0xa0, frame);
     }
     public void RequestBank(byte bank)
     {
         if (bank > 1) throw new ArgumentOutOfRangeException(nameof(bank));
+        if (DeviceCatalog.FireStormRunning()) throw new InvalidOperationException("请先退出 FireStorm。");
         api.Transfer(handle, 0x92, false, 0xa2, [bank]);
     }
     public void SendEnvelope(byte level)

@@ -30,11 +30,11 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         public Vector4 Pose, Viewport, Accent, Side, Ring, Rear, Telemetry, Phases, Rotors, Layers;
     }
 
-    private readonly record struct Lamp(Vector4 Color, byte Speed)
+    private readonly record struct Lamp(N515cRgb Color, int Flags, byte Speed)
     {
-        private int Mode => (int)Color.W & 15;
+        private int Mode => Flags & 15;
         public bool Audio => Mode is 5 or 11;
-        public bool Timed => ((int)Color.W & 16) != 0 || Mode != 0 && !Audio;
+        public bool Timed => (Flags & 16) != 0 || Mode != 0 && !Audio;
         public bool VisibleAt(float level) => Timed && (!Audio || level > 0);
 
         // Random and firmware palette colours change just once per turn.
@@ -43,14 +43,27 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
 
         public static Lamp From(ZoneStyle? style)
         {
-            if (style == null || style.Brightness == 0) return default;
+            // Historical IDs must not alias the palette/direction bits or preview as a known effect.
+            if (style == null || style.Mode >= ZoneStyle.Effects.Count || style.Brightness is 0 or > 100)
+                return default;
             // Low 4 bits are the effect. Palette and direction remain independent.
             int flags = style.Mode | (style.IsFullColor ? 16 : 0) | style.Direction << 5;
-            int rgb = style.IsFullColor ? 0xffffff :
-                int.Parse(style.Color.AsSpan(1), System.Globalization.NumberStyles.HexNumber);
-            if (rgb == 0) return default;
-            var color = new Vector3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) * (style.Brightness / 25500f);
-            return new(new(color, flags), style.Speed);
+            // Every palette entry has S=240 and L=120. Send its adjusted red peak to the shader.
+            var source = N515cRgb.Palette[0];
+            if (!style.IsFullColor)
+            {
+                int rgb = int.Parse(style.Color.AsSpan(1), System.Globalization.NumberStyles.HexNumber);
+                source = new((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+            }
+            var color = source.WithBrightness(style.Brightness);
+            return color == default ? default : new(color, flags, Math.Max((byte)1, style.Speed));
+        }
+
+        public Vector4 Sample(byte level)
+        {
+            // Full-colour Shine must use the selected palette entry after RGB quantization.
+            var rgb = Mode == 5 && (Flags & 16) == 0 ? Color.Shine(level) : Color;
+            return new(new Vector3(rgb.Red, rgb.Green, rgb.Blue) / 255f, Flags);
         }
     }
 
@@ -272,9 +285,10 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
 
     private void Illuminate(ref Frame values, Animation clocks, bool animate, float level)
     {
-        values.Side = side.Color;
-        values.Ring = rings.Color;
-        values.Rear = rear.Color;
+        byte envelope = (byte)MathF.Round(level * 100);
+        values.Side = side.Sample(envelope);
+        values.Ring = rings.Sample(envelope);
+        values.Rear = rear.Sample(envelope);
         values.Telemetry = new(level, sensors.X, sensors.Y, sensors.Z);
         values.Phases = new(clocks.Phases, animate ? 1 : 0);
         values.Rotors = new(clocks.Angles, (float)focus);

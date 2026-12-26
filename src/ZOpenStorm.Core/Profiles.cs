@@ -16,9 +16,21 @@ public sealed record LightingProfile(Guid Id, string Name, string Device, bool? 
         TuningRange[]? tuning = null, FanSchedule[]? cooling = null)
     {
         if (records.Length is not (0 or 6)) throw new InvalidOperationException("灯光记录尚未读取。");
+        if (records.Length > 0 && (!records.Select(r => r.Key).SequenceEqual(ZoneKey.All) ||
+            records.Any(r => r.Power != records[0].Power)))
+            throw new InvalidDataException("灯区顺序或整卡开关不一致，无法保存完整方案。");
+        var zones = records.Where(record => record.Key.Zone < 2)
+            .Select(record => new ProfileZone(record.Key, record.Style)).ToArray();
+        foreach (var zone in zones)
+        {
+            try { zone.Style.Validate(); }
+            catch (ArgumentException ex)
+            {
+                throw new InvalidDataException($"灯区 {zone.Key.Bank}/{zone.Key.Zone} 包含未知参数，无法保存完整灯光。", ex);
+            }
+        }
         var profile = new LightingProfile(Guid.NewGuid(), name.Trim(), device, records.FirstOrDefault()?.Power,
-            records.Where(record => record.Key.Zone < 2 && record.Style is { Mode: <= 12, Brightness: <= 100, Speed: <= 100, Direction: <= 4 })
-                .Select(record => new ProfileZone(record.Key, record.Style)).ToArray())
+            zones)
         {
             Tuning = tuning?.Select(range => new ProfileValue(range.Parameter, range.Current)).ToArray() ?? [],
             Cooling = cooling

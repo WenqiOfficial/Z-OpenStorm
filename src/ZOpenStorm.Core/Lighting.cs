@@ -38,7 +38,7 @@ public sealed record ZoneStyle(string Color, byte Brightness, byte Mode, byte Sp
 {
     public static IReadOnlyList<string> Effects { get; } = Array.AsReadOnly(new[]
     {
-        "常亮", "呼吸", "流动", "频闪", "RB", "Shine", "随机", "循环", "彩虹", "跑马灯", "滴落", "Dance", "滑动"
+        "常亮", "呼吸", "流动", "频闪", "RB", "Shine", "随机", "循环", "彩虹", "跑马灯", "滴落", "Dance"
     });
 
     [JsonIgnore] public bool IsFullColor => ColorIndex == LightPalette.FullColor;
@@ -74,7 +74,11 @@ public sealed record ZoneStyle(string Color, byte Brightness, byte Mode, byte Sp
     {
         if (Color is not { Length: 7 } || Color[0] != '#' || !Color[1..].All(Uri.IsHexDigit))
             throw new FormatException("颜色格式为 #RRGGBB。");
-        if (Brightness > 100 || Mode >= Effects.Count || Speed > 100 || Direction > 4 || ColorIndex > LightPalette.Custom)
+        // N515C-1007 stores even mode 12, but cannot initialize its effect (0x2C).
+        // Keep raw records readable and reject unsupported modes before darkening, too.
+        if (Mode >= Effects.Count)
+            throw new ArgumentOutOfRangeException(nameof(Mode), Mode, "N515C-1007 不支持写入此灯效。");
+        if (Brightness > 100 || Speed > 100 || Direction > 4 || ColorIndex > LightPalette.Custom)
             throw new ArgumentOutOfRangeException(nameof(Brightness), "灯光参数超出范围。");
     }
 }

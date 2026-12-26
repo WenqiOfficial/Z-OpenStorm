@@ -104,8 +104,16 @@ float3 studio(float2 uv)
 // N515C-1007 palette at 0x5F84, advanced by the controller's effect routines.
 static const float3 fullColor[7] = {
     float3(255,0,0), float3(255,50,0), float3(255,180,0), float3(0,255,0),
-    float3(0,255,255), float3(0,0,255), float3(255,255,0)
+    float3(0,255,255), float3(0,0,255), float3(255,0,100)
 };
+
+// All seven entries have S=240 and L<=120 after dimming. The lower endpoint
+// is zero, so only the peak and the position in a 40-step hue sector vary.
+float3 paletteRgb(float3 steps, float high)
+{
+    float3 rgb240 = floor((steps * high + 20) / 40);
+    return floor((rgb240 * 255 + 120) / 240);
+}
 
 float3 emit(float4 lamp, float u, float t)
 {
@@ -119,11 +127,25 @@ float3 emit(float4 lamp, float u, float t)
     if ((flags & 16u) != 0 && !automatic)
     {
         uint index = animate ? (uint)t % 7u : min(6u, (uint)(saturate(u)*7));
-        lamp.rgb *= fullColor[index] / 255.0;
+        float high = floor(lamp.r * 240 + .5);
+        float3 steps = floor(fullColor[index] * (40.0/255.0) + .5);
+        float3 rgb = paletteRgb(steps, high);
+        if (mode == 5)
+        {
+            // 0x2444 re-reads the dimmed RGB bytes. At low brightness the
+            // rounded hue can differ from that of the original palette entry.
+            float peak = floor(lamp.r * 255 + .5);
+            steps = 40 - floor(((peak - rgb) * 40 + floor(peak * .5)) / peak);
+            float level = round(telemetry.x * 100);
+            rgb = paletteRgb(steps, 2 * floor(high * .5 * level * level / 10000));
+            if (all(rgb == 0)) return float3(.12,.145,.17);
+        }
+        lamp.rgb = rgb / 255.0;
     }
     // Static colour for intensity effects, but preserve the actual audio level
     // and the hue-generating modes (including a stationary rainbow).
     if ((!animate && !audio && !automatic) || mode == 0) return .04 + lamp.rgb*1.35;
+    if (mode == 11 && d == 2) d = 3; // Dance uses the centre-out branch for Back.
     if (d == 1 || (d == 2 && frac(t*.5) > .5)) u = 1-u;
     if (d == 3) u = abs(2*u-1);
     if (d == 4) u = 1-abs(2*u-1);
@@ -134,7 +156,6 @@ float3 emit(float4 lamp, float u, float t)
     if (mode == 2) gain = .5 + .5*cos(6.2831853*trail);
     if (mode == 3) gain = smoothstep(.48,.56,frac(t));
     if (mode == 4) lamp.rgb = lerp(lamp.rgb, lamp.bgr, .5+.5*sin(angle));
-    if (mode == 5) gain = telemetry.x*telemetry.x;
     if (automatic)
     {
         float hue = mode == 6 ? floor(t)*.618 : mode == 7 ? t*.35 : trail;
@@ -143,7 +164,6 @@ float3 emit(float4 lamp, float u, float t)
     if (mode == 9) gain = smoothstep(.43,.55,frac(trail*5));
     if (mode == 10) gain = exp(-5*trail);
     if (mode == 11) gain = smoothstep(u,u+.04,telemetry.x);
-    if (mode == 12) gain = 1-smoothstep(.08,.32,abs(u-.5-.5*sin(angle)));
     return .04 + lamp.rgb * gain * 1.4;
 }
 
