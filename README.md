@@ -37,6 +37,8 @@
 
 设置和设备快照保存在 `%LOCALAPPDATA%\Z-OpenStorm`。正常退出时程序会请求恢复本次接管的风扇。
 
+硬件控制预览仅开放给已登记的 RTX 2080 Ti 至尊 Plus OC 与 N515C-1007 组合。其他型号保留监测。风扇需要驱动同时提供策略和目标读数。遇到未完成的调校或组合方案，先用状态栏的「核对并恢复…」。已交还驱动的风扇保持自动模式。
+
 ## 开发
 
 用支持 `global.json` 所列 SDK 的 Visual Studio 打开 [解决方案](Z-OpenStorm.slnx)。需要 .NET 桌面开发、MSVC x64 和带 FXC 的 Windows SDK。选择 `ZOpenStorm.App`、x64，按 F5。构建会调用 `src/Native/build.cmd` 编译启动器、渲染库和着色器。
@@ -49,6 +51,8 @@ dotnet publish src/ZOpenStorm.App -c Release -p:PublishProfile=win-x64
 ```
 
 发布包位于 `artifacts/publish`。模型生成工具只在修改内置模型时使用。
+
+核对协议或扫描结果可使用 [离线诊断](docs/hardware.md#离线诊断)。例如 `dotnet run --project src/ZOpenStorm.Diagnostics -- --offline inspect docs/examples/n515c-capture.json` 只解析样本，不枚举设备。
 
 ### 离线预览界面
 
