@@ -10,6 +10,8 @@ using ZOpenStorm.Hardware.Windows;
 
 namespace ZOpenStorm.App.Scene;
 
+internal enum HardwareFocus { None, Core, Cooling, Board }
+
 internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : IDisposable
 {
     [DllImport("StormScene", ExactSpelling = true)]
@@ -90,6 +92,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
     private long lastTick, nextFrame, transition;
     private bool playing, motion, suspended, dirty;
     private View? view;
+    private HardwareFocus focus;
     private FollowService? follower;
     private byte audioLevel;
     private (int Width, int Height, float Scale) size;
@@ -125,10 +128,10 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
     private Shot Current(long now) => transition == 0 ? Shot.Rest(view ?? View.Home) :
         move.At((float)Stopwatch.GetElapsedTime(transition, now).TotalMilliseconds);
 
-    public void SetView(View next, bool animate, bool red)
+    public void SetView(View next, bool animate, bool red, HardwareFocus detail)
     {
         Vector3 tint = red ? new(1,.12f,.18f) : new(.14f,.76f,1);
-        if (view == next && motion == animate && accent == tint) return;
+        if (view == next && motion == animate && accent == tint && focus == detail) return;
         if (!animate || suspended || !view.HasValue) transition = 0;
         else if (view != next)
         {
@@ -138,6 +141,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         }
         motion = animate;
         accent = tint;
+        focus = detail;
         view = next;
         Invalidate();
     }
@@ -273,10 +277,12 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         values.Rear = rear.Color;
         values.Telemetry = new(level, sensors.X, sensors.Y, sensors.Z);
         values.Phases = new(clocks.Phases, animate ? 1 : 0);
-        values.Rotors = new(clocks.Angles, 0);
+        values.Rotors = new(clocks.Angles, (float)focus);
     }
 
 #if STORM_PREVIEW
+    internal bool IsSuspended => suspended;
+
     [DllImport("StormScene", ExactSpelling = true)]
     private static extern int CaptureScene([In] Vertex[] vertices, int count, in Frame values,
         int width, int height, [Out] byte[] pixels, int bytes);

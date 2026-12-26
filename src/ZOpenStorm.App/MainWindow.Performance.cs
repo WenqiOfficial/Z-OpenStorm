@@ -54,9 +54,9 @@ public sealed partial class MainWindow
         bool tuning = TuningPanel.Visibility == Visibility.Visible;
         bool fans = fanRows.Count > 0 || CoolingPanel.Visibility == Visibility.Visible;
         ThermalPanel.Visibility = ShowWhen(fans);
-        bool split = tuning && fans && FansPage.ActualWidth >= 846;
+        bool split = tuning && fans && PerformanceGrid.ActualWidth >= 846;
         JumpToFans.Visibility = ShowWhen(tuning && fans && !split);
-        ArrangePair(FansPage, TuningPanel, ThermalPanel, split, new GridLength(1.1, GridUnitType.Star));
+        ArrangePair(PerformanceGrid, TuningPanel, ThermalPanel, split, new GridLength(1.1, GridUnitType.Star));
         Grid.SetRow(ThermalPanel, !split && tuning ? 1 : 0);
     }
 
@@ -176,7 +176,7 @@ public sealed partial class MainWindow
 
     private async void ApplyTuning(object sender, RoutedEventArgs args) => await Work(async () =>
     {
-        if (session is not { } current || !ApplyTuningButton.IsEnabled || !HasTuningDraft ||
+        if (session is not { } current || !HasTuningDraft ||
             tuningInputs.Values.Any(input => !double.IsFinite(input.Value))) return;
         var changes = currentTuning.Select(range => (Before: range, Target: ProposedValue(range)))
             .Where(change => change.Target != change.Before.Current).ToArray();

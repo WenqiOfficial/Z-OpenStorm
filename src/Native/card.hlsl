@@ -8,7 +8,7 @@ cbuffer Scene : register(b0)
     float4 rearLight;
     float4 telemetry;   // audio envelope, core clock, temperature, power
     float4 phases;      // side, rings, rear (turns), motion enabled
-    float4 rotors;      // three angles in radians
+    float4 rotors;      // three angles in radians, selected performance component
     float4 layers;      // shroud, cooler, PCB, backplate displacement in metres
 };
 
@@ -71,6 +71,7 @@ Pixel model(Vertex v)
     if (p.group == 3 || p.group == 7 || p.group == 8) p.uv.x = (pos.x - v.part.x) * v.part.y;
     if (p.group == 4) p.uv = pos.xy - v.part.xy;
     uint layer = (uint)v.part.z;
+    if (layer == 2 && p.group == 0) p.group = 10; // PCB, separate from the die
     float shift = layer < 4 ? layers[layer & 3u] : 0;
     pos.z += shift;
     pos = camera(pos);
@@ -175,5 +176,10 @@ float4 shade(Pixel p) : SV_TARGET
     if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.035 + telemetry.y*.165);
     if (p.group == 6) lit = lit*lerp(.62,.86,reveal) + .09*telemetry.w*accent.rgb;
     if (p.group == 7) lit += emit(sideLight, saturate(p.uv.x), phases.x) * .095;
+    // Highlight solid parts only. The LED colour remains the user's preview.
+    bool focus = (rotors.w == 1 && p.group == 5) ||
+                 (rotors.w == 2 && (p.group == 6 || p.group == 1 || p.group == 2 || p.group == 9)) ||
+                 (rotors.w == 3 && p.group == 10);
+    if (focus) lit += accent.rgb * (.09 + .26*edge + .09*softbox) * reveal;
     return float4(lit,1);
 }

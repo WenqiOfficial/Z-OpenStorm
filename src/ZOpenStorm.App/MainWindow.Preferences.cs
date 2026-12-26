@@ -24,7 +24,7 @@ public sealed partial class MainWindow
 
     private bool TryLeaveIdleIcon()
     {
-        if (!Portable || demo || busy || checkingProfiles || paused || follower != null || HasLightingDraft || HasTuningDraft || session?.Fans?.Active == true ||
+        if (!Portable || demo || busy || pickingColor || checkingProfiles || paused || follower != null || HasPendingEdits || session?.Fans?.Active == true ||
             profiles.Automatic || profileLoadError || profileFault || discovery.Devices.Count > 1) return false;
 
         var signal = $@"Local\ZOpenStorm-{Guid.NewGuid():N}";
@@ -54,6 +54,15 @@ public sealed partial class MainWindow
             AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height));
         }
         else AppWindow.Resize(new SizeInt32(width, height));
+    }
+
+    private void LayoutSettings(object sender, SizeChangedEventArgs args)
+    {
+        bool wide = args.NewSize.Width >= 842;
+        Grid.SetColumn(AdvancedSettings, wide ? 1 : 0);
+        Grid.SetRow(AdvancedSettings, wide ? 0 : 1);
+        DevicePage.ColumnDefinitions[1].Width = wide ? new GridLength(.9, GridUnitType.Star) : GridLength.Auto;
+        DevicePage.ColumnSpacing = wide ? 12 : 0;
     }
 
     private void InitializePreferences()
@@ -220,11 +229,26 @@ public sealed partial class MainWindow
     private Task PauseBackground() => ToggleBackground();
     private async void ChangeBackground(object sender, RoutedEventArgs args) => await Work(ToggleBackground);
     private void ExitApplication(object sender, RoutedEventArgs args) => RequestExit();
-    private void RequestExit()
+    private bool confirmingExit;
+    private async void RequestExit()
     {
         if (writingRecords) { exiting = true; closeAfterWrite = true; return; }
+        if (closed || confirmingExit || pickingColor) return;
+        exiting = false;
+        if (HasPendingEdits)
+        {
+            if (busy) return;
+            confirmingExit = true;
+            try
+            {
+                if (background) ShowWindow();
+                if (!await Confirm("放弃未应用的修改并退出？", "已应用的灯光和性能设置不受影响。", "放弃并退出")) return;
+            }
+            catch (Exception ex) { if (!closed) Warning(ex.Message); return; }
+            finally { confirmingExit = false; }
+        }
         try { session?.Fans?.ReleaseControl(); }
-        catch (Exception ex) { ShowWindow(); Warning(ex.Message); return; }
+        catch (Exception ex) { exiting = false; ShowWindow(); Warning(ex.Message); return; }
         exiting = true;
         Close();
     }

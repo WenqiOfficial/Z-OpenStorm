@@ -70,9 +70,20 @@ public sealed partial class LightColorPicker : UserControl
         ? (Brush)Application.Current.Resources["FullColorBrush"]
         : new SolidColorBrush(ParseRgb(style.Color)!.Value);
 
-    internal void ShowSelection(ZoneStyle style)
+    internal void ShowSelection(ZoneStyle style, bool animate)
     {
         byte selected = style.SelectedColor;
+        int from = Grid.GetColumn(SelectionRing);
+        int to = presets.FindIndex(item => item.Index == selected);
+        bool slide = animate && SelectionRing.Visibility == Visibility.Visible &&
+            to >= 0 && from != to && Presets.ActualWidth > 0 && presets[to].Button.FocusState != FocusState.Keyboard;
+        SelectionRing.Visibility = to >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (to >= 0) Grid.SetColumn(SelectionRing, to);
+        if (slide)
+        {
+            float delta = (float)((from - to) * Presets.ActualWidth / presets.Count);
+            MotionEffects.Settle(SelectionRing, new(delta, 0, 0), MotionTiming.Feedback);
+        }
         foreach (var (index, button, check) in presets)
         {
             bool active = index == selected;

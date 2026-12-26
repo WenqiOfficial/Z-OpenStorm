@@ -9,17 +9,22 @@ namespace ZOpenStorm.App;
 
 public sealed partial class MainWindow
 {
-    private sealed record ProfileRow(Guid Id, string Label);
+    private sealed record ProfileRow(LightingProfile Profile, string Label);
     private sealed record RuleRow(int Index, string Label);
+    private readonly record struct ProfileView(LightingProfile? Selected, ZoneRecord[] Lights, TuningRange[] Tuning,
+        FanSchedule[] Cooling, int FanCount, bool Unconfirmed);
+    private ProfileView? renderedProfile;
+    private (ProfileLibrary? Library, Guid? Active, string? Mode, bool Paused) renderedMode;
+    private bool switchingProfile;
+    private int matchingItems;
     private ProfileLibrary profiles = ProfileLibrary.Empty;
     private Guid? activeProfile;
     private Guid? automaticTarget;
     private bool automaticEvaluated, syncingProfiles, checkingProfiles, profileFault, profileLoadError, paused;
     private (bool Load, bool Audio) pausedFollowing;
     private bool CanProfile => session != null && (records.Length == 6 || currentTuning.Length > 0 || session.Fans != null);
-    private bool HasLightingDraft => drafts.Count > 0 || (records.Length == 6 && invalidHex);
-    private LightingProfile? SelectedProfile => ProfileList.SelectedItem is ProfileRow selected
-        ? profiles.Profiles.FirstOrDefault(profile => profile.Id == selected.Id) : null;
+    private LightingProfile? SelectedProfile => (ProfileList.SelectedItem as ProfileRow)?.Profile;
+    private bool CanResumeAutomatic => profiles.Automatic && (profiles.ManualId.HasValue || profileFault || paused);
 
     private static string EffectName(byte mode) => mode < ZoneStyle.Effects.Count ? ZoneStyle.Effects[mode] : "—";
 
@@ -60,77 +65,191 @@ public sealed partial class MainWindow
         syncingProfiles = true;
         try
         {
-            ProfileList.ItemsSource = profiles.Profiles.Select(profile => new ProfileRow(profile.Id,
+            ProfileList.ItemsSource = profiles.Profiles.Select(profile => new ProfileRow(profile,
                 profile.Id == profiles.DefaultId ? $"{profile.Name}  ·  默认" : profile.Name)).ToArray();
-            ProfileList.SelectedItem = ProfileList.Items.OfType<ProfileRow>().FirstOrDefault(item => item.Id == selected)
+            ProfileList.SelectedItem = ProfileList.Items.OfType<ProfileRow>().FirstOrDefault(item => item.Profile.Id == selected)
                 ?? ProfileList.Items.OfType<ProfileRow>().FirstOrDefault();
             RuleList.ItemsSource = profiles.Rules.Select((rule, order) => new RuleRow(order,
                 $"{rule.Program}   →   {profiles.Profiles.Single(profile => profile.Id == rule.ProfileId).Name}"
                 + (rule.Enabled ? "" : "  ·  已停用"))).ToArray();
             RuleList.SelectedIndex = Math.Min(index, profiles.Rules.Length - 1);
-            AutomaticSwitch.IsOn = SettingsAutoSwitch.IsOn = profiles.Automatic;
+            RuleHint.Text = (profiles.Rules.Length == 0 ? "尚未添加程序。" : "优先使用最上方匹配的规则。") +
+                (profiles.DefaultId.HasValue ? "无匹配时使用默认方案。" : "无匹配时保留当前设置。");
         }
         finally { syncingProfiles = false; }
-        RenderProfileDetails();
         UpdateProfileState();
         EnableProfileControls();
     }
 
+    private void LayoutProfileBar(object sender, SizeChangedEventArgs args)
+    {
+        bool compact = args.NewSize.Width < 540;
+        Grid.SetRow(ProfileFiles, compact ? 1 : 0);
+        Grid.SetColumn(ProfileFiles, compact ? 0 : 2);
+        Grid.SetColumnSpan(ProfileFiles, compact ? 3 : 1);
+        ProfileList.MaxHeight = args.NewSize.Width < 640 ? 144 : 300;
+    }
+
     private void EnableProfileControls()
     {
-        bool available = CanProfile && !busy;
+        bool available = CanProfile && !busy && !pickingColor;
         bool enabled = available && !profileLoadError;
         bool hasProfile = SelectedProfile != null;
         ProfileLayout.Visibility = RulesPanel.Visibility = ShowWhen(profiles.Profiles.Length > 0);
         RuleActions.Visibility = RuleList.Visibility = ShowWhen(profiles.Rules.Length > 0);
+        ProfileList.IsEnabled = RuleList.IsEnabled = enabled;
         SaveProfileButton.IsEnabled = enabled;
         ApplyProfileButton.IsEnabled = ProfileActions.IsEnabled = enabled && hasProfile;
         AddRuleButton.IsEnabled = enabled && profiles.Profiles.Length > 0;
-        AutomaticSwitch.IsEnabled = SettingsAutoSwitch.IsEnabled = enabled && profiles.Profiles.Length > 0;
-        ResumeAutomaticButton.Visibility = ShowWhen(profiles.ManualId.HasValue || profileFault);
+        AutomaticSwitch.IsEnabled = SettingsAutoSwitch.IsEnabled = enabled && !paused && profiles.Profiles.Length > 0;
         ResumeAutomaticButton.IsEnabled = enabled;
-        RuleActions.IsEnabled = enabled && RuleList.SelectedItem is RuleRow;
-        ImportButton.IsEnabled = available;
-        ExportProfilesButton.IsEnabled = enabled && profiles.Profiles.Length > 0;
+        UpdateRuleActions();
+        ImportProfileFile.IsEnabled = ImportButton.IsEnabled = available;
+        ExportProfileFile.IsEnabled = ExportProfilesButton.IsEnabled = enabled && profiles.Profiles.Length > 0;
     }
 
     private void SelectProfile(object sender, SelectionChangedEventArgs args)
     {
         if (syncingProfiles || ProfileTitle == null) return;
-        RenderProfileDetails();
+        UpdateProfileState();
         EnableProfileControls();
     }
     private void SelectRule(object sender, SelectionChangedEventArgs args)
     {
-        if (!syncingProfiles && RuleActions != null) RuleActions.IsEnabled = !busy && RuleList.SelectedItem is RuleRow;
+        if (!syncingProfiles && RuleActions != null) UpdateRuleActions();
     }
 
-    private void RenderProfileDetails()
+    private void UpdateRuleActions()
     {
-        var profile = SelectedProfile;
-        UpdateScene();
-        ProfileColors.Children.Clear();
-        ProfileTitle.Text = profile?.Name ?? "方案详情";
-        if (profile == null) { ProfileDetails.Text = ProfileControls.Text = ""; return; }
+        int index = RuleList.SelectedIndex;
+        RuleActions.IsEnabled = RuleList.IsEnabled && index >= 0;
+        RaiseRuleButton.IsEnabled = index > 0;
+        LowerRuleButton.IsEnabled = index >= 0 && index + 1 < profiles.Rules.Length;
+    }
+
+    private FrameworkElement ProfileCell(string text, ZoneStyle? lamp = null, bool highlight = false)
+    {
+        var label = new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        if (highlight) label.Foreground = Accent;
+        if (lamp == null) return label;
+        var swatch = new Border
+        {
+            Width = 10, Height = 10, CornerRadius = new CornerRadius(3),
+            Background = LightColorPicker.Swatch(lamp), Opacity = Math.Max(.2, lamp.Brightness / 100d)
+        };
+        var cell = new Grid { ColumnSpacing = 6, Children = { swatch, label } };
+        cell.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        cell.ColumnDefinitions.Add(new());
+        Grid.SetColumn(label, 1);
+        return cell;
+    }
+
+    private string ProfileLight(ZoneStyle lamp, ZoneStyle? other)
+    {
+        string color = lamp.IsFullColor ? "全彩" : lamp.Color;
+        if (other != null && other.Color == lamp.Color && other.ColorIndex != lamp.ColorIndex && !lamp.IsFullColor)
+            color += lamp.ColorIndex == LightPalette.Custom ? " 自定义" : $" 色号 {lamp.ColorIndex}";
+        string text = $"{color}  {lamp.Brightness}%  {EffectName(lamp.Mode)}";
+        if (other != null && lamp.Speed != other.Speed) text += $"  速度 {lamp.Speed}";
+        if (other != null && lamp.Direction != other.Direction)
+            text += lamp.Direction < DirectionBox.Items.Count && DirectionBox.Items[lamp.Direction] is ComboBoxItem item
+                ? $"  {item.Content}" : $"  方向 {lamp.Direction}";
+        return text;
+    }
+
+    private void RenderProfileDetails(ProfileView view)
+    {
+        ProfileChanges.Children.Clear();
+        ProfileChanges.RowDefinitions.Clear();
+        ProfileDetails.Children.Clear();
+        ProfileControls.Children.Clear();
+        if (ProfilesPage.Visibility == Visibility.Visible) UpdateScene();
+        if (view.Selected is not { } profile)
+        {
+            ProfileTitle.Text = "请选择方案";
+            ShowMatching.Visibility = ProfileChanges.Visibility = ProfileSummary.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        void Row(FrameworkElement title, FrameworkElement current, FrameworkElement target)
+        {
+            int row = ProfileChanges.RowDefinitions.Count;
+            ProfileChanges.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            void Cell(FrameworkElement element, int column)
+            {
+                Grid.SetRow(element, row);
+                Grid.SetColumn(element, column);
+                ProfileChanges.Children.Add(element);
+            }
+            Cell(title, 0);
+            Cell(current, 1);
+            Cell(target, 2);
+        }
+
+        int changes = 0;
+        bool unknown = false;
+        void Add(string name, string? current, string target, bool lighting = false,
+            ZoneStyle? before = null, ZoneStyle? after = null)
+        {
+            if (current == target && before == after)
+            {
+                var group = lighting ? ProfileDetails : ProfileControls;
+                group.Children.Add(ProfileCell($"{name}   {target}", after));
+                return;
+            }
+            unknown |= current == null;
+            if (changes++ == 0)
+                Row(ProfileCell("项目"), ProfileCell(view.Unconfirmed ? "上次读取" : "当前已应用"), ProfileCell("所选预览", highlight: true));
+            Row(ProfileCell(name), ProfileCell(current ?? "未读取", before), ProfileCell(target, after, true));
+        }
+
+        static string Power(bool enabled) => enabled ? "开启" : "关闭";
+        if (profile.Power is { } power)
+            Add("整卡灯光", view.Lights.Length == 6 ? Power(view.Lights[0].Power) : null, Power(power), true);
         foreach (var zone in profile.Zones)
         {
-            var swatch = new Border
-            {
-                Width = 46, Height = 8, CornerRadius = new CornerRadius(4),
-                Background = LightColorPicker.Swatch(zone.Style),
-                Opacity = Math.Max(.12, zone.Style.Brightness / 100d)
-            };
-            ToolTipService.SetToolTip(swatch, ZoneName(zone.Key));
-            ProfileColors.Children.Add(swatch);
+            var record = view.Lights.FirstOrDefault(item => item.Key == zone.Key);
+            var before = record?.Style;
+            // Compare the actual wire representation, including firmware normalization of dark zones.
+            var after = record == null || before == zone.Style ? zone.Style : record.WithStyle(zone.Style).Style;
+            Add($"{BankName(zone.Key.Bank)} · {ZoneName(zone.Key)}", before == null ? null : ProfileLight(before, after),
+                ProfileLight(after, before), true, before, after);
         }
-        var lines = profile.Zones.Select(zone =>
-            $"{(zone.Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(zone.Key)}   {(zone.Style.IsFullColor ? "全彩" : zone.Style.Color)}   {zone.Style.Brightness}%   {EffectName(zone.Style.Mode)}");
-        if (profile.Power is { } power) lines = new[] { power ? "整卡灯光开" : "整卡灯光关" }.Concat(lines);
-        ProfileDetails.Text = string.Join('\n', lines);
-        ProfileControls.Text = string.Join('\n', ControlDetails(profile));
-        ProfileDetails.Visibility = ShowWhen(profile.HasLighting);
-        ProfileControls.Visibility = ShowWhen(profile.HasControls);
-        ProfileColors.Visibility = ShowWhen(profile.Zones.Length > 0);
+        foreach (var item in profile.Tuning)
+        {
+            var (title, unit, scale) = TuningLabel(item.Parameter);
+            string Value(int raw) => $"{raw / (double)scale:0.###} {unit}";
+            var range = view.Tuning.FirstOrDefault(entry => entry.Parameter == item.Parameter);
+            Add(title, range == null ? null : Value(range.Current), Value(item.Value));
+        }
+        if (profile.Cooling is { } cooling)
+        {
+            // A profile replaces the complete schedule. An omitted active channel returns to driver control.
+            if (cooling.Length == 0 && view.Cooling.Length == 0)
+                Add("全部风扇", view.FanCount > 0 ? "驱动自动" : null, "驱动自动");
+            foreach (uint channel in view.Cooling.Concat(cooling).Select(fan => fan.Channel).Distinct().Order())
+            {
+                string Schedule(FanSchedule[] fans) => CoolingSummary(fans.FirstOrDefault(fan => fan.Channel == channel)?.Points ?? []);
+                Add($"风扇 {channel + 1}", channel < view.FanCount ? Schedule(view.Cooling) : null, Schedule(cooling));
+            }
+        }
+        matchingItems = ProfileDetails.Children.Count + ProfileControls.Children.Count;
+        ProfileTitle.Text = changes == 0 ? (view.Unconfirmed ? "预览与上次读取一致" : "预览与已应用设置一致") :
+            unknown ? $"预览 · {changes} 项待核对" : $"预览 · {changes} 项变化";
+        AutomationProperties.SetName(ApplyProfileButton, $"手动应用「{profile.Name}」");
+        ToolTipService.SetToolTip(ApplyProfileButton, $"手动应用「{profile.Name}」");
+        ProfileChanges.Visibility = ShowWhen(changes > 0);
+        ShowMatching.Visibility = ShowWhen(changes > 0 && matchingItems > 0);
+        ShowMatching.Content = $"查看其余 {matchingItems} 项相同设置";
+        ProfileSummary.Visibility = ShowWhen(changes == 0);
+        ArrangeSummary();
+    }
+
+    private void ToggleMatching(object sender, RoutedEventArgs args)
+    {
+        bool show = ProfileSummary.Visibility != Visibility.Visible;
+        ProfileSummary.Visibility = ShowWhen(show);
+        ShowMatching.Content = show ? "收起相同设置" : $"查看其余 {matchingItems} 项相同设置";
         ArrangeSummary();
     }
 
@@ -138,9 +257,10 @@ public sealed partial class MainWindow
 
     private void ArrangeSummary()
     {
-        bool split = ProfileSummary.ActualWidth >= 540 && ProfileDetails.Text.Length > 0 && ProfileControls.Text.Length > 0;
+        bool lights = ProfileDetails.Children.Count > 0;
+        bool split = ProfileSummary.ActualWidth >= 540 && lights && ProfileControls.Children.Count > 0;
         Grid.SetColumn(ProfileControls, split ? 1 : 0);
-        Grid.SetRow(ProfileControls, split ? 0 : 1);
+        Grid.SetRow(ProfileControls, split || !lights ? 0 : 1);
         Grid.SetColumnSpan(ProfileControls, split ? 1 : 2);
         Grid.SetColumnSpan(ProfileDetails, split ? 1 : 2);
     }
@@ -156,19 +276,54 @@ public sealed partial class MainWindow
         if (profile.Cooling.Length == 0) yield return "散热   驱动自动";
         foreach (var schedule in profile.Cooling)
             yield return $"风扇 {schedule.Channel + 1}   {CoolingText(schedule.Points)}";
+        if (profile.Cooling.Length > 0) yield return "未指定的风扇通道恢复驱动自动。";
+    }
+
+    private string ProfileModeText()
+    {
+        if (profileLoadError) return "方案暂不可读";
+        if (profileFault) return profiles.Automatic ? "切换未确认 · 自动已暂停" : "切换未确认";
+        if (reconnect) return "等待重新连接";
+        if (paused) return "跟随与自动切换已暂停";
+        if (!profiles.Automatic) return "手动控制";
+        if (profiles.ManualId.HasValue) return "手动覆盖 · 规则已暂停";
+        return pickingColor || HasPendingEdits ? "自动切换 · 等待编辑完成" : "自动运行";
     }
 
     private void UpdateProfileState()
     {
+        if (closed || switchingProfile || syncingProfiles || ProfileState == null) return;
+        var view = new ProfileView(SelectedProfile, records, currentTuning, currentCooling,
+            CoolingPanel.Visibility == Visibility.Visible ? CoolingChannel.Items.Count : 0, profileFault || reconnect);
+        string mode = ProfileModeText();
+        // Snapshots are replaced on readback. A mode change alone never rebuilds the comparison grid.
+        if (renderedProfile == view && renderedMode == (profiles, activeProfile, mode, paused)) return;
+        if (renderedProfile != view)
+        {
+            RenderProfileDetails(view);
+            renderedProfile = view;
+        }
+        renderedMode = (profiles, activeProfile, mode, paused);
         var active = profiles.Profiles.FirstOrDefault(profile => profile.Id == activeProfile);
-        var mode = profileLoadError ? "方案暂不可读" : profileFault ? "自动切换已暂停" : paused ? "后台已暂停" :
-            profiles.ManualId.HasValue ? "手动" : profiles.Automatic ? "自动" : "自动切换关闭";
         var name = active == null ? "" : active.Matches(records, currentTuning, currentCooling)
             ? active.Name : $"{active.Name} · 已修改";
-        var text = name.Length == 0 ? mode : $"{name}  ·  {mode}";
-        HomeProfile.Text = profileFault || paused ? mode : name.Length > 0 ? name : "设备方案";
-        ToolTipService.SetToolTip(QuickProfiles, text);
-        ProfileState.Text = profiles.Profiles.Length == 0 && !profileLoadError ? "尚未保存设备方案" : text;
+        HomeProfile.Text = name.Length > 0 ? name : "设备方案";
+        ProfileMode.Text = mode;
+        ProfileState.Text = profileLoadError ? "可导入方案文件恢复" : profiles.Profiles.Length == 0 ? "尚未保存设备方案" :
+            view.Unconfirmed ? (name.Length == 0 ? "设备状态待核对" : $"上次读取 · {name}") :
+            name.Length == 0 ? "当前使用设备设置" : $"当前 · {name}";
+        ToolTipService.SetToolTip(QuickProfiles, $"{ProfileState.Text}  ·  {mode}");
+        ResumeAutomaticButton.Visibility = ShowWhen(CanResumeAutomatic);
+        ResumeAutomaticButton.Content = paused ? "恢复跟随与自动切换" : "恢复自动";
+        AutomaticSwitch.Visibility = ShowWhen(!CanResumeAutomatic && profiles.Profiles.Length > 0);
+        SyncAutomaticSwitches();
+    }
+
+    private void SyncAutomaticSwitches()
+    {
+        syncingProfiles = true;
+        try { AutomaticSwitch.IsOn = SettingsAutoSwitch.IsOn = profiles.Automatic && !CanResumeAutomatic; }
+        finally { syncingProfiles = false; }
     }
 
     private void BuildProfileMenu(object sender, object args)
@@ -182,10 +337,8 @@ public sealed partial class MainWindow
                 item.Icon = new SymbolIcon(Symbol.Accept);
             item.Click += async (_, _) =>
             {
-                if (busy || device != session || !profiles.Profiles.Contains(profile)) return;
+                if (busy || pickingColor || device != session || !profiles.Profiles.Contains(profile)) return;
                 await Work(() => ActivateProfile(profile));
-                if (!closed && activeProfile == profile.Id)
-                    ProfileList.SelectedItem = ProfileList.Items.OfType<ProfileRow>().FirstOrDefault(row => row.Id == profile.Id);
             };
             ProfileMenu.Items.Add(item);
         }
@@ -196,7 +349,7 @@ public sealed partial class MainWindow
             option.Click += handler;
             ProfileMenu.Items.Add(option);
         }
-        if (profiles.ManualId.HasValue || profileFault) Command("恢复自动切换", Symbol.Sync, ResumeAutomatic);
+        if (CanResumeAutomatic) Command(paused ? "恢复跟随与自动切换" : "恢复自动切换", Symbol.Sync, ResumeAutomatic);
         Command("保存已应用的设置…", Symbol.Save, SaveProfile);
         Command("管理方案与规则", Symbol.Setting, OpenProfiles);
     }
@@ -205,6 +358,8 @@ public sealed partial class MainWindow
     {
         var input = new TextBox { Header = "名称", Text = initial, MaxLength = 64 };
         var content = new StackPanel { Spacing = 6, Children = { input } };
+        if (options.Length > 0 && HasPendingEdits)
+            content.Children.Add(new TextBlock { Text = "未应用的修改将保留，不写入此方案。", TextWrapping = TextWrapping.Wrap });
         var dialog = new ContentDialog
         {
             XamlRoot = PageGrid.XamlRoot, Title = title, Content = content, PrimaryButtonText = "保存",
@@ -224,7 +379,7 @@ public sealed partial class MainWindow
     private async void SaveProfile(object sender, RoutedEventArgs args) => await Work(async () =>
     {
         var lighting = new CheckBox { Content = "灯光", IsEnabled = records.Length == 6, IsChecked = records.Length == 6 };
-        var tuning = new CheckBox { Content = HasTuningDraft ? "性能参数（已应用）" : "性能参数", IsEnabled = currentTuning.Length > 0 };
+        var tuning = new CheckBox { Content = "性能参数", IsEnabled = currentTuning.Length > 0 };
         var cooling = new CheckBox { Content = "散热策略", IsEnabled = session?.Fans != null };
         var name = await AskName("保存已应用的设置", "", lighting, tuning, cooling);
         if (name == null || session is not { } current) return;
@@ -237,18 +392,17 @@ public sealed partial class MainWindow
         var ranges = captureTuning ? await Task.Run(current.Tuning) : [];
         if (captureTuning && !ranges.Select(item => item.Parameter).SequenceEqual(currentTuning.Select(item => item.Parameter)))
             throw new InvalidOperationException("驱动可用参数已变化，请重新检测。");
-        var schedules = captureCooling ? current.Fans!.Capture() : null;
+        var schedules = captureCooling ? await Task.Run(current.Fans!.Capture) : null;
         if (closed) return;
         var saved = LightingProfile.Capture(name, current.Identity.Key, actual, ranges, schedules);
         if (profiles.Automatic && saved.HasControls &&
             !await Confirm("允许程序规则应用这些设置？", string.Join('\n', ControlDetails(saved)), "保存")) return;
-        PersistProfiles(profiles with { Profiles = [.. profiles.Profiles, saved], DefaultId = profiles.DefaultId ?? saved.Id });
         if (captureLighting) { SetRecords(actual); PaintEditor(); }
-        if (captureTuning && !HasTuningDraft) ShowTuning(ranges);
+        if (captureTuning) ShowTuning(ranges, preserveDrafts: true);
         if (schedules != null) { currentCooling = schedules; DisplayCooling(); }
-        activeProfile = saved.Id;
+        PersistProfiles(profiles with { Profiles = [.. profiles.Profiles, saved], DefaultId = profiles.DefaultId ?? saved.Id });
         RefreshProfiles(saved.Id);
-        Status.Text = "设备方案已保存";
+        Status.Text = $"已保存「{saved.Name}」 · 未切换方案";
     });
 
     private async void ApplyProfile(object sender, RoutedEventArgs args)
@@ -256,26 +410,37 @@ public sealed partial class MainWindow
         if (SelectedProfile is { } selected) await Work(() => ActivateProfile(selected));
     }
 
+    private IEnumerable<string> ConflictingDrafts(LightingProfile selected)
+    {
+        foreach (var zone in selected.Zones)
+            if (incompleteColors.ContainsKey(zone.Key) || drafts.TryGetValue(zone.Key, out var draft) && draft != zone.Style)
+                yield return $"{BankName(zone.Key.Bank)} · {ZoneName(zone.Key)}";
+        foreach (var item in selected.Tuning)
+        {
+            var range = currentTuning.FirstOrDefault(entry => entry.Parameter == item.Parameter);
+            if (range == null) continue;
+            if (!double.IsFinite(tuningInputs[item.Parameter].Value) ||
+                ProposedValue(range) != range.Current && ProposedValue(range) != item.Value)
+                yield return TuningLabel(item.Parameter).Title;
+        }
+        if (selected.Cooling == null || !HasCoolingDraft) yield break;
+        foreach (var (channel, edit) in coolingDrafts.OrderBy(pair => pair.Key))
+            if (!edit.Matches(selected.Cooling.FirstOrDefault(fan => fan.Channel == channel)?.Points ?? []))
+                yield return $"风扇 {channel + 1}";
+    }
+
     private async Task ActivateProfile(LightingProfile selected)
     {
-        if (session == null) return;
-        var details = string.Join('\n', ControlDetails(selected));
-        if (selected.Tuning.Length > 0 && HasTuningDraft) details += "\n将替换待应用的性能调整。";
-        if (selected.HasControls && !await Confirm($"应用「{selected.Name}」？", details, "应用")) return;
-        if (selected.HasLighting && HasLightingDraft)
-        {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = PageGrid.XamlRoot, Title = "灯光草稿", PrimaryButtonText = "应用后切换",
-                SecondaryButtonText = "丢弃后切换", CloseButtonText = "取消",
-                IsPrimaryButtonEnabled = drafts.Count > 0 && records[0].Power && ValidLightingInput,
-                DefaultButton = ContentDialogButton.Close
-            };
-            var decision = await dialog.ShowAsync();
-            if (decision == ContentDialogResult.None) return;
-            if (decision == ContentDialogResult.Primary)
-                await UpdateRecords(() => session.Apply(new Dictionary<ZoneKey, ZoneStyle>(drafts)), "灯光已保存");
-        }
+        if (session == null || pickingColor) return;
+        var conflicts = ConflictingDrafts(selected).ToArray();
+        var details = ControlDetails(selected).ToList();
+        if (profiles.Automatic && !profiles.ManualId.HasValue)
+            details.Add("手动应用会暂停程序规则，直到恢复自动切换。");
+        if (conflicts.Length > 0)
+            details.Add($"应用成功后将丢弃{string.Join("、", conflicts)}的草稿，其余修改保留。");
+        if (details.Count > 0 && !await Confirm($"手动应用「{selected.Name}」？", string.Join('\n', details),
+            conflicts.Length > 0 ? "丢弃并应用" : "应用")) return;
+        if (closed) return;
         // Pin the intent before touching hardware so a failed manual switch cannot fall through to a competing rule.
         PersistProfiles(profiles with { ManualId = selected.Id });
         await ApplyProfileRecords(selected, $"已应用 · {selected.Name}");
@@ -284,9 +449,12 @@ public sealed partial class MainWindow
     private async Task ApplyProfileRecords(LightingProfile selected, string message)
     {
         var current = session!;
+        switchingProfile = true;
         try
         {
             if (selected.HasLighting && records.Length != 6) throw new InvalidOperationException("请重新检测灯光控制器。");
+            var errors = new List<string>();
+            Status.Text = $"正在应用并核对「{selected.Name}」…";
             try
             {
                 await UpdateRecords(() =>
@@ -294,45 +462,83 @@ public sealed partial class MainWindow
                     if (!demo && DeviceCatalog.FireStormRunning())
                         throw new InvalidOperationException("FireStorm 正在运行，方案切换已暂停。");
                     return current.ApplyProfile(selected);
-                }, message, editLighting: selected.HasLighting);
+                }, Status.Text, discardDrafts: false, editLighting: selected.HasLighting);
             }
-            finally
+            catch (Exception error) { errors.Add(error.Message); }
+            if (closed) return;
+
+            // A failed transaction can still change device state. Keep drafts through every readback.
+            writingRecords = true;
+            if (selected.Tuning.Length > 0)
             {
-                if (selected.Tuning.Length != 0)
+                try
                 {
                     var ranges = await Task.Run(current.Tuning);
-                    if (!closed) ShowTuning(ranges);
+                    if (!closed) ShowTuning(ranges, preserveDrafts: true);
                 }
-                if (!closed && selected.Cooling != null && current.Fans is { } fans)
+                catch (Exception error) { errors.Add($"性能回读未确认 · {error.Message}"); }
+            }
+            if (!closed && selected.Cooling != null && current.Fans is { } fans)
+            {
+                try
                 {
-                    currentCooling = fans.Capture();
-                    DisplayCooling();
+                    currentCooling = await Task.Run(fans.Capture);
+                    if (!closed) DisplayCooling();
                 }
+                catch (Exception error) { errors.Add($"散热策略未确认 · {error.Message}"); }
+            }
+            if (closed) return;
+            if (errors.Count > 0) throw new IOException(string.Join('\n', errors));
+            if (!selected.Matches(records, currentTuning, currentCooling))
+                throw new IOException("方案与设备回读不一致，请核对当前设置。");
+
+            // Only a manual switch has consent to discard conflicts. Never reset an editor
+            // that received new input while an automatic transaction was awaiting readback.
+            if (profiles.ManualId == selected.Id)
+            {
+                bool repaint = false;
+                foreach (var zone in selected.Zones)
+                {
+                    repaint |= drafts.Remove(zone.Key);
+                    repaint |= incompleteColors.Remove(zone.Key);
+                }
+                if (repaint) PaintEditor();
+                foreach (var item in selected.Tuning)
+                    tuningInputs[item.Parameter].Value = item.Value / (double)TuningLabel(item.Parameter).Scale;
+                if (selected.Cooling != null && HasCoolingDraft) DiscardCoolingDrafts();
+                if (SelectedProfile?.Id != selected.Id)
+                    ProfileList.SelectedItem = ProfileList.Items.OfType<ProfileRow>().FirstOrDefault(row => row.Profile.Id == selected.Id);
             }
             profileFault = false;
             activeProfile = selected.Id;
+            Status.Text = message;
         }
         catch
         {
             profileFault = true;
+            if (!closed) Status.Text = $"「{selected.Name}」未确认，请核对当前设置";
             throw;
         }
         finally
         {
+            writingRecords = switchingProfile = false;
             if (!closed) UpdateProfileState();
         }
     }
 
     private async Task CheckAutomaticProfile()
     {
-        if (closed || busy || checkingProfiles || paused || profileFault || profileLoadError || HasLightingDraft || HasTuningDraft ||
+        if (closed || busy || checkingProfiles || paused || profileFault || profileLoadError ||
             !profiles.Automatic || profiles.ManualId.HasValue || !CanProfile || session is not { } current) return;
+        UpdateProfileState();
+        if (pickingColor || reconnect || HasPendingEdits) return;
         checkingProfiles = true;
         try
         {
             var snapshot = profiles;
             var choice = await Task.Run(() => DeviceCatalog.AutomaticTarget(snapshot));
-            if (closed || busy || paused || HasLightingDraft || HasTuningDraft || session != current || profiles != snapshot ||
+            if (closed || busy || paused || profileFault || profileLoadError || pickingColor || reconnect || HasPendingEdits ||
+                session != current || profiles != snapshot ||
                 (automaticEvaluated && automaticTarget == choice)) return;
             if (choice is not { } id) { automaticEvaluated = true; automaticTarget = null; return; }
             if (current.RecoveryPending)
@@ -373,24 +579,21 @@ public sealed partial class MainWindow
         bool enabled = toggle.IsOn;
         await Work(async () =>
         {
-            try
-            {
-                if (enabled && !await ConfirmAutomaticControls()) return;
-                PersistProfiles(profiles with { Automatic = enabled, ManualId = enabled ? null : profiles.ManualId });
-                automaticEvaluated = false;
-                profileFault = false;
-            }
-            finally { RefreshProfiles(); }
+            if (enabled && !await ConfirmAutomaticControls()) return;
+            PersistProfiles(profiles with { Automatic = enabled, ManualId = null });
+            automaticEvaluated = profileFault = false;
+            UpdateProfileState();
         });
+        if (!closed) SyncAutomaticSwitches();
     }
 
     private async void ResumeAutomatic(object sender, RoutedEventArgs args) => await Work(async () =>
     {
-        if (!await ConfirmAutomaticControls()) return;
+        if (!CanResumeAutomatic || !await ConfirmAutomaticControls()) return;
         PersistProfiles(profiles with { Automatic = true, ManualId = null });
         if (paused) await ToggleBackground();
         automaticEvaluated = profileFault = false;
-        RefreshProfiles();
+        UpdateProfileState();
     });
 
     private async Task ToggleBackground()
@@ -411,7 +614,7 @@ public sealed partial class MainWindow
         }
         if (!closed)
         {
-            BackgroundButton.Content = paused ? "恢复后台任务" : "暂停后台任务";
+            BackgroundButton.Content = paused ? "恢复跟随与自动切换" : "暂停跟随与自动切换";
             UpdateProfileState();
             UpdateScene();
         }
@@ -444,12 +647,15 @@ public sealed partial class MainWindow
     {
         if (SelectedProfile is not { } selected) return;
         var rules = profiles.Rules.Where(rule => rule.ProfileId != selected.Id).ToArray();
-        var info = rules.Length != profiles.Rules.Length ? "同时移除关联的程序规则。" : null;
-        if (!await Confirm($"删除「{selected.Name}」？", info, "删除")) return;
+        bool endOverride = profiles.ManualId == selected.Id && profiles.Automatic;
+        var info = new List<string>();
+        if (rules.Length != profiles.Rules.Length) info.Add("同时移除关联的程序规则。");
+        if (endOverride) info.Add("该方案正在手动覆盖，删除后将关闭自动切换。");
+        if (!await Confirm($"删除「{selected.Name}」？", string.Join('\n', info), "删除")) return;
         var remaining = profiles.Profiles.Where(item => item.Id != selected.Id).ToArray();
         PersistProfiles(profiles with
         {
-            Profiles = remaining, Rules = rules, Automatic = profiles.Automatic && remaining.Length > 0,
+            Profiles = remaining, Rules = rules, Automatic = profiles.Automatic && !endOverride && remaining.Length > 0,
             DefaultId = profiles.DefaultId == selected.Id ? remaining.FirstOrDefault()?.Id : profiles.DefaultId,
             ManualId = profiles.ManualId == selected.Id ? null : profiles.ManualId
         });
@@ -537,12 +743,13 @@ public sealed partial class MainWindow
         if (file == null || closed) return;
         var imported = JsonFile.Load<ProfileLibrary>(file.Path) ?? throw new IOException("无法读取方案文件。");
         imported.Validate(session.Identity.Key);
+        string summary = $"{imported.Profiles.Length} 个方案和 {imported.Rules.Length} 条规则";
         if ((profiles.Profiles.Length > 0 || profileLoadError) &&
-            !await Confirm("替换本卡的设备方案？", $"导入 {imported.Profiles.Length} 个方案。", "导入")) return;
+            !await Confirm("替换本卡的方案与规则？", $"将导入 {summary}，自动切换将关闭。", "导入")) return;
         PersistProfiles(imported with { Automatic = false, ManualId = null });
         profileLoadError = profileFault = automaticEvaluated = false;
         activeProfile = null;
         RefreshProfiles();
-        Status.Text = "方案已导入";
+        Status.Text = $"已导入 {summary} · 自动切换已关闭";
     });
 }

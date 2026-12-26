@@ -57,6 +57,12 @@
                 <Setter Property="FontWeight" Value="SemiBold"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
             </Style>
+            <Style x:Key="ModuleLink" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="HorizontalAlignment" Value="Right"/>
+                <Setter Property="Padding" Value="8,4"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="Foreground" Value="{StaticResource StormAccent}"/>
+            </Style>
             <Style x:Key="PanelCard" TargetType="Border">
                 <Setter Property="CornerRadius" Value="9"/>
                 <Setter Property="Background" Value="{ThemeResource StormPanel}"/>

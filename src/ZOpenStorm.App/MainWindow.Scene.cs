@@ -1,8 +1,6 @@
-using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 using Windows.UI;
@@ -133,16 +131,19 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(SceneToggle, action);
         SceneLayout.Visibility = ShowWhen(visible || performance);
         Stage.Visibility = ShowWhen(visible && (!performance || ModelPanel.Visibility == Visibility.Visible));
-        Stage.Height = home || page == LightingNav ? 214 : performance ? 164 : 136;
+        // Keep the swap chain stable while changing views. Only resizing the window changes its height.
+        Stage.Height = wide ? 190 : 156;
+        PerformanceChart.Height = beside ? 88 : 52;
         StageText.Visibility = ShowWhen(!performance && (wide || ModelPanel.Visibility != Visibility.Visible));
         StageActions.Visibility = ShowWhen(home);
         TuneShortcut.Content = currentTuning.Length == 0 ? "性能趋势" : "性能调校";
         FanShortcut.Content = CoolingPanel.Visibility == Visibility.Visible ? "风扇控制" : "风扇转速";
         FanShortcut.Visibility = ThermalPanel.Visibility;
+        HomeFanShortcut.Content = CoolingPanel.Visibility == Visibility.Visible ? "风扇控制  ›" : "查看转速  ›";
+        HomeFanShortcut.IsEnabled = session != null && ThermalPanel.Visibility == Visibility.Visible;
         PerformanceGraph.Visibility = ShowWhen(performance);
         Grid.SetColumnSpan(PerformanceGraph, beside ? 1 : 2);
         Grid.SetRow(PerformanceGraph, !beside && Stage.Visibility == Visibility.Visible ? 1 : 0);
-        PerformanceGraph.Opacity = beside ? .96 : 1;
         UpdateSceneContext();
         UpdateStageVisibility();
     }
@@ -151,15 +152,36 @@ public sealed partial class MainWindow
     {
         if (session == null || StageText.Visibility != Visibility.Visible) return;
         var page = Navigation.SelectedItem as NavigationViewItem;
-        StageContext.Text = page == LightingNav ? HomeZone.Text :
-            page == ProfilesNav ? SelectedProfile?.Name ?? "设备方案" :
-            page == HomeNav ? $"{Memory(sample.Performance?.MemoryTotalBytes)}    /    驱动 {session.Identity.Driver}" :
-            session.Identity.Pci;
+        if (page == LightingNav)
+        {
+            StageSeries.Text = Key.Bank != ActiveBank || drafts.ContainsKey(Key) ? "灯光预览" : "当前输出";
+            StageTitle.Text = ZoneName(Key);
+            var style = records.Length > 0 ? StyleFor(Key) : null;
+            StageContext.Text = style == null ? "等待读取" : !records[0].Power ? "整卡灯光已关闭" :
+                $"{BankName(Key.Bank)}  /  {EffectName(style.Mode)}  /  {(style.IsFullColor ? "全彩" : style.Color)}  /  {style.Brightness}%";
+        }
+        else if (page == ProfilesNav)
+        {
+            StageSeries.Text = SelectedProfile == null ? "设备方案" : "方案预览";
+            StageTitle.Text = SelectedProfile?.Name ?? DeviceName;
+            StageContext.Text = SelectedProfile?.HasLighting == true && ActiveBank is byte bank
+                ? $"灯光 · {BankName(bank)}方案" : DeviceName;
+        }
+        else
+        {
+            SetStageIdentity();
+            StageContext.Text = page == HomeNav ? sample.Fans.Count == 0 ? Memory(sample.Performance?.MemoryTotalBytes) :
+                $"{Memory(sample.Performance?.MemoryTotalBytes)}    /    {sample.Fans.Count} 路风扇" : session.Identity.Pci;
+        }
     }
 
     private void UpdateStageVisibility()
     {
-        stage?.Suspend(background || preferences.HideModel || PageScroll.VerticalOffset > Stage.ActualHeight + 12);
+        bool offscreen = PageScroll.VerticalOffset > Stage.ActualHeight + 12;
+        stage?.Suspend(background || preferences.HideModel || offscreen);
+        bool identityVisible = session != null && !offscreen && Stage.Visibility == Visibility.Visible && StageText.Visibility == Visibility.Visible &&
+            (activePage == HomePage || activePage == DevicePage);
+        DeviceBadge.Visibility = ShowWhen(discovery.Devices.Count <= 1 && !identityVisible);
     }
 
     private void UpdateLightingState()
@@ -173,11 +195,13 @@ public sealed partial class MainWindow
         OutputState.Text = state;
 
         var style = StyleFor(Key);
-        string preview = Key.Bank != active || drafts.Count > 0 ? "预览 · " : "";
+        string preview = Key.Bank != active || drafts.Keys.Any(key => key.Bank == Key.Bank) ? "预览 · " : "";
         HomeZone.Text = $"{preview}{(Key.Bank == 0 ? "待机" : "负载")} · {ZoneName(Key)} · {EffectName(style.Mode)}";
         if (style.Mode is 5 or 11 && !MusicSwitch.IsOn && (follower?.Level ?? audioLevel) == 0)
             HomeZone.Text += " · 无音频";
-        string status = paused ? "后台任务已暂停" : follower?.Status ?? "";
+        string status = paused ? "灯光跟随与自动切换已暂停" : follower?.Status ?? "";
+        if (style.Mode is 6 or 7 or 8)
+            status = (status.Length > 0 ? status + " · " : "") + $"{EffectName(style.Mode)}预览自动变色，所选颜色会保留。";
         if (!paused && !MusicSwitch.IsOn && style.Mode is 5 or 11)
             status = (status.Length > 0 ? status + " · " : "") + $"{EffectName(style.Mode)} · 音乐跟随已关闭";
         FollowStatus.Text = status;
@@ -196,9 +220,15 @@ public sealed partial class MainWindow
         var view = page == LightingNav ? lightView :
             page == PerformanceNav ? View.Performance : page == ProfilesNav ? View.Profiles :
             page == HomeNav ? View.Home : View.Settings;
-        stage.SetView(view, Motion, Red);
+        var focus = view != View.Performance ? HardwareFocus.None : selectedMetric switch
+        {
+            0 or 3 => HardwareFocus.Core,
+            1 => HardwareFocus.Cooling,
+            _ => HardwareFocus.Board
+        };
+        stage.SetView(view, Motion, Red, focus);
         var profile = page == ProfilesNav ? SelectedProfile : null;
-        var bank = page == LightingNav || (page == HomeNav && drafts.Count > 0) ? Key.Bank : ActiveBank;
+        var bank = page == LightingNav || (page == HomeNav && HasLightingDraft) ? Key.Bank : ActiveBank;
         ZoneStyle? Lamp(byte? index)
         {
             if (index is not byte channel || bank is not byte selected || records.Length != 6 ||
@@ -208,23 +238,6 @@ public sealed partial class MainWindow
             return profile?.Zones.FirstOrDefault(item => item.Key == key)?.Style ?? records.Single(r => r.Key == key).Style;
         }
         stage.SetLights(Lamp(layout?.Side), Lamp(layout?.Fans), Lamp(layout?.Rear), follower, audioLevel);
-    }
-
-    private void AnimatePage(FrameworkElement page)
-    {
-        if (!Motion) return;
-        var visual = ElementCompositionPreview.GetElementVisual(page);
-        var animation = visual.Compositor.CreateVector3KeyFrameAnimation();
-        animation.InsertKeyFrame(0, new Vector3(0, 9, 0));
-        animation.InsertKeyFrame(1, Vector3.Zero, visual.Compositor.CreateCubicBezierEasingFunction(new(.18f,.8f), new(.3f,1)));
-        animation.Duration = TimeSpan.FromMilliseconds(235);
-        ElementCompositionPreview.SetIsTranslationEnabled(page, true);
-        visual.StartAnimation("Translation", animation);
-        var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(0, .35f);
-        fade.InsertKeyFrame(1, 1);
-        fade.Duration = TimeSpan.FromMilliseconds(185);
-        visual.StartAnimation("Opacity", fade);
     }
 
     private void StageSizeChanged(object sender, SizeChangedEventArgs args)

@@ -29,7 +29,7 @@ public sealed partial class MainWindow
     private void ArrangeHome(bool force = false)
     {
         if (LightingCard == null || EmptyHomeButton == null) return;
-        bool twoColumns = HomeCards.ActualWidth >= 640;
+        bool twoColumns = HomeCards.ActualWidth >= 572;
         if (!force && homeTwoColumns == twoColumns) return;
         homeTwoColumns = twoColumns;
         int columns = twoColumns ? 2 : 1;
@@ -48,6 +48,7 @@ public sealed partial class MainWindow
             var panel = panels[Array.IndexOf(DefaultModules, preferences.Modules[index])];
             Grid.SetRow(panel, index / columns);
             Grid.SetColumn(panel, index % columns);
+            Grid.SetColumnSpan(panel, index + 1 == preferences.Modules.Length && index % columns == 0 ? columns : 1);
             HomeCards.Children.Add(panel);
         }
         EmptyHomeButton.Visibility = ShowWhen(preferences.Modules.Length == 0);
@@ -55,12 +56,19 @@ public sealed partial class MainWindow
 
     private void LayoutLighting(object sender, SizeChangedEventArgs args)
     {
-        if (LightEditor != null) ArrangePair(LightingLayout, ZonePanel, LightEditor, args.NewSize.Width >= 598, new GridLength(208));
+        if (LightEditor == null) return;
+        bool split = args.NewSize.Width >= 574;
+        ArrangePair(LightingLayout, ZonePanel, LightEditor, split, new GridLength(198));
+        bool horizontal = !split && args.NewSize.Width >= 390;
+        Grid.SetColumn(LightZones, horizontal ? 1 : 0);
+        Grid.SetRow(LightZones, horizontal ? 0 : 1);
+        LightTargets.ColumnSpacing = horizontal ? 16 : 0;
+        LightTargets.ColumnDefinitions[1].Width = horizontal ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
     }
 
     private void LayoutLightValues(object sender, SizeChangedEventArgs args)
     {
-        bool compact = args.NewSize.Width < 435;
+        bool compact = args.NewSize.Width < 411;
         Grid.SetRow(LightLevel, compact ? 1 : 0);
         Grid.SetColumn(LightLevel, compact ? 0 : 2);
         Grid.SetColumnSpan(LightLevel, compact ? 3 : 1);
@@ -163,21 +171,20 @@ public sealed partial class MainWindow
     private void OpenPerformance(object sender, RoutedEventArgs args)
     {
         selectedMetric = 0;
-        Navigation.SelectedItem = PerformanceNav;
+        OpenSection(PerformanceNav, ReferenceEquals(sender, TuneShortcut) && currentTuning.Length > 0 ? TuningPanel : SceneLayout);
     }
     private void OpenFans(object sender, RoutedEventArgs args)
     {
-        selectedMetric = 1;
-        Navigation.SelectedItem = PerformanceNav;
-        DispatcherQueue.TryEnqueue(() => ThermalPanel.StartBringIntoView());
+        if (!ReferenceEquals(sender, JumpToFans)) selectedMetric = 1;
+        OpenSection(PerformanceNav, ThermalPanel);
     }
-    private void OpenLighting(object sender, RoutedEventArgs args) => Navigation.SelectedItem = LightingNav;
-    private void OpenProfiles(object sender, RoutedEventArgs args) => Navigation.SelectedItem = ProfilesNav;
+    private void OpenLighting(object sender, RoutedEventArgs args) => OpenSection(LightingNav, LightEditor);
+    private void OpenProfiles(object sender, RoutedEventArgs args) =>
+        OpenSection(ProfilesNav, ReferenceEquals(sender, ManageRulesButton) ? RulesPanel : ProfileLayout);
     private void OpenDevice(object sender, RoutedEventArgs args)
     {
-        Navigation.SelectedItem = Navigation.SettingsItem;
         DeviceSettings.IsExpanded = true;
-        DispatcherQueue.TryEnqueue(() => DeviceSettings.StartBringIntoView());
+        OpenSection(Navigation.SettingsItem, DeviceSettings);
     }
 
     private sealed record Instrument(string Label, string Unit, Func<Telemetry, double?> Read,
@@ -203,9 +210,7 @@ public sealed partial class MainWindow
             button.Click += (_, _) =>
             {
                 selectedMetric = Instruments.Children.IndexOf(button);
-                Navigation.SelectedItem = PerformanceNav;
-                PageScroll.ChangeView(null, 0, null, true);
-                DrawCharts();
+                OpenSection(PerformanceNav, SceneLayout);
             };
             Instruments.Children.Add(button);
             return new(label, unit, read, button, value, graph);
@@ -224,8 +229,10 @@ public sealed partial class MainWindow
 
     private void LayoutInstruments(object sender, SizeChangedEventArgs args)
     {
-        int columns = args.NewSize.Width >= 756 ? 6 : args.NewSize.Width >= 378 ? 3 : 2;
-        if (Instruments.ColumnDefinitions.Count == columns) return;
+        bool detailed = args.NewSize.Width >= 756;
+        int columns = args.NewSize.Width >= 552 ? 6 : args.NewSize.Width >= 378 ? 3 : 2;
+        if (Instruments.ColumnDefinitions.Count == columns && instruments.Length > 0 &&
+            instruments[0].Graph.Visibility == ShowWhen(detailed)) return;
         Instruments.ColumnDefinitions.Clear();
         Instruments.RowDefinitions.Clear();
         for (int i = 0; i < columns; i++) Instruments.ColumnDefinitions.Add(new());
@@ -235,8 +242,8 @@ public sealed partial class MainWindow
             var item = instruments[i];
             Grid.SetColumn(item.Button, i % columns);
             Grid.SetRow(item.Button, i / columns);
-            item.Graph.Visibility = ShowWhen(columns == 6);
-            item.Value.FontSize = columns == 6 ? 18 : 15;
+            item.Graph.Visibility = ShowWhen(detailed);
+            item.Value.FontSize = detailed ? 18 : 15;
         }
         DrawCharts();
     }
@@ -250,10 +257,13 @@ public sealed partial class MainWindow
         }
         var metrics = reading.Performance;
         HomeFanEmpty.Visibility = ShowWhen(fanRows.Count == 0);
-        HomeGpu.Text = session == null ? "—" : $"PCI   {session.Identity.Pci}";
+        HomeGpu.Text = $"显存   {Memory(metrics?.MemoryUsedBytes)} / {Memory(metrics?.MemoryTotalBytes)}";
+        MemoryMeter.Visibility = ShowWhen(metrics?.MemoryUsedBytes != null && metrics.MemoryTotalBytes > 0);
+        if (metrics is { MemoryUsedBytes: { } used, MemoryTotalBytes: > 0 })
+            MemoryMeter.Value = Math.Min(100, 100d * used / metrics.MemoryTotalBytes.Value);
         var state = reading.PState is int pstate ? $"P{pstate}" : "—";
         HomeDeviceDetail.Text = session == null ? "—" :
-            $"显存   {Memory(metrics?.MemoryUsedBytes)} / {Memory(metrics?.MemoryTotalBytes)}\n驱动   {session.Identity.Driver}     ·     性能状态   {state}";
+            $"驱动   {session.Identity.Driver}     ·     性能状态   {state}\nPCI   {session.Identity.Pci}";
         if (history.Count == 0 || history[^1].Time < reading.Time)
             history.Add(reading);
         history.RemoveAll(item => DateTimeOffset.UtcNow - item.Time > TimeSpan.FromMinutes(5));
@@ -267,7 +277,7 @@ public sealed partial class MainWindow
 
     private void DrawCharts()
     {
-        if (background || instruments.Length == 0 || PerformanceRange == null) return;
+        if (background || instruments.Length == 0 || PerformanceRange == null || session == null) return;
         var now = DateTimeOffset.UtcNow;
         var span = HistorySeconds;
         int first = history.FindIndex(point => (now - point.Time).TotalSeconds <= span);
@@ -276,9 +286,13 @@ public sealed partial class MainWindow
         {
             var metric = instruments[i];
             bool selected = performance && selectedMetric == i;
-            if (selected) metric.Value.Foreground = Accent;
-            else metric.Value.ClearValue(TextBlock.ForegroundProperty);
-            if (metric.Graph.Visibility == Visibility.Visible)
+            if (selected != ReferenceEquals(metric.Value.Foreground, Accent))
+            {
+                if (selected) metric.Value.Foreground = Accent;
+                else metric.Value.ClearValue(TextBlock.ForegroundProperty);
+                AutomationProperties.SetItemStatus(metric.Button, selected ? "正在查看趋势" : "");
+            }
+            if (InstrumentBar.Visibility == Visibility.Visible && metric.Graph.Visibility == Visibility.Visible)
                 DrawChart(metric.Graph, metric, first, now);
             if (selected)
             {
