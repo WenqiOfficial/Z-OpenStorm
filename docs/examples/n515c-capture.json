@@ -1,0 +1,8 @@
+{
+  "FileVersion": "3.0.0.1",
+  "VersionRead": { "IsRead": true, "Device": 146, "Register": 160, "Data": "4E353135432D3130303700000000000000000000000000000000000000000000" },
+  "Trace": [
+    { "IsRead": false, "Device": 146, "Register": null, "Data": "A0F0000000010000" },
+    { "IsRead": true, "Device": 146, "Register": 160, "Data": "01000100010000FF000032640000000000000000000000000000000000000000" }
+  ]
+}

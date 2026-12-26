@@ -1,10 +1,44 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using ZOpenStorm.Core;
+using ZOpenStorm.Core.Protocols;
+using ZOpenStorm.Core.Tuning;
 using ZOpenStorm.Hardware.Windows;
 
 Console.OutputEncoding = new UTF8Encoding(false);
 try
 {
+    // Parse offline requests before any platform discovery. Invalid requests must never fall
+    // through to the default device scan, even if the caller mixed in unrelated options.
+    if (args.Contains("--offline"))
+    {
+        static string ReadInput(string file, int limit)
+        {
+            using var stream = File.OpenRead(file);
+            if (stream.Length > limit) throw new InvalidDataException("离线输入超出大小限制。");
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true));
+            return reader.ReadToEnd();
+        }
+        object result = args switch
+        {
+            ["--offline", "catalog"] => OfflineAnalysis.Versions.Select(version => new
+            {
+                FileVersion = version,
+                Capabilities = SpecialTuningCatalog.Describe(OfflineAnalysis.Sample(version))
+            }),
+            ["--offline", "inspect", var path] => OfflineAnalysis.Inspect(ReadInput(path, 131072)),
+            ["--offline", "scanner", var version, var path] =>
+                ScannerParser.Parse(OfflineAnalysis.Sample(version), ReadInput(path, ScannerParser.MaxTextLength * 2 + 2)),
+            _ => throw new ArgumentException("请使用 --offline catalog、--offline inspect capture.json 或 --offline scanner 文件版本 Data.txt。")
+        };
+        Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Converters = { new JsonStringEnumConverter() }
+        }));
+        return 0;
+    }
     bool demo = false, exercise = false, abi = false;
     string? output = null;
     for (var i = 0; i < args.Length; i++)
@@ -17,6 +51,7 @@ try
             case "--output" when i + 1 < args.Length: output = args[++i]; break;
             case "--help":
                 Console.WriteLine("ZOpenStorm.Diagnostics [--demo [--exercise]] [--abi] [--output report.json]");
+                Console.WriteLine("ZOpenStorm.Diagnostics --offline catalog | --offline inspect capture.json | --offline scanner FILEVERSION Data.txt");
                 return 0;
             default: throw new ArgumentException($"未知或不完整的参数 {args[i]}。");
         }
@@ -43,9 +78,13 @@ try
             var edited = session.Apply(new Dictionary<ZoneKey, ZoneStyle> { [logo] = new("#FFE4BD", 80, 0) });
             if (edited.Single(r => r.Key == logo).Style != new ZoneStyle("#FFE4BD", 80, 0))
                 throw new InvalidDataException("预览应用后的颜色回读不符。");
-            session.RequestBank(1);
+            byte prior = ZoneRecord.SelectedBank(before) ?? throw new InvalidDataException("输出组未知。");
+            byte alternate = (byte)(1 - prior);
+            session.RequestBank(alternate);
+            if (ZoneRecord.SelectedBank(session.ReadRecords()) != alternate) throw new IOException("输出组没有变化。");
+            session.RequestBank(prior);
             if (!session.Undo().Zip(before).All(pair => pair.First.Matches(pair.Second))) throw new IOException("撤销回读不符。");
-            Console.Error.WriteLine("回放通过 · 六区读取、Logo 调色、输出请求、撤销");
+            Console.Error.WriteLine("回放通过 · 六条记录、Logo 调色、双向输出切换、撤销");
         }
         reports.Add(DeviceReport.Read(session, discovery.Issues));
     }

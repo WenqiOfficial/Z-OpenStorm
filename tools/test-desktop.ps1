@@ -82,7 +82,7 @@ function Verify-Records($expected, $actual, [int]$logoBrightness = -1) {
         $b = [Convert]::FromHexString($actual.Records[$i].Raw)
         if ($a[4] -eq 1 -and $a[5] -eq 0 -and $logoBrightness -ge 0) { $a[11] = [byte]$logoBrightness }
         for ($j = 0; $j -lt 32; $j++) {
-            if ($j -ne 2 -and $a[$j] -ne $b[$j]) { throw "第 $i 条记录的字节 $j 核对失败。" }
+            if ($a[$j] -ne $b[$j]) { throw "第 $i 条记录的字节 $j 核对失败。" }
         }
     }
 }
@@ -141,7 +141,11 @@ try {
         }
         Open-Page 'PerformanceNav' '性能'
         Wait-Until '实卡窗口温度和两路转速' {
-            (By-Id 'Temperature').Current.Name -match '\d+ °C' -and (By-Name '风扇通道 1') -and (By-Name '风扇通道 2')
+            $names = $window.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.Name }
+            (By-Id 'Temperature').Current.Name -match '\d+ °C' -and
+                ($names -match '^通道 1 每分钟 \d+ 转$').Count -gt 0 -and
+                ($names -match '^通道 2 每分钟 \d+ 转$').Count -gt 0
         }
         return
     }
@@ -226,7 +230,10 @@ try {
         (By-Id 'Temperature').Current.Name -eq '60 °C' -and (By-Name '通道 1 每分钟 615 转') -and (By-Name '通道 2 每分钟 0 转')
     }
     Wait-Until '回放设备隐藏驱动调速' { !(By-Id 'ApplyFanButton') }
-    Wait-Until '性能页显示占用率和显存' { (By-Id 'PerformanceValues').Current.Name -match 'GPU 占用率.*\d+%|显存' }
+    Wait-Until '性能页显示占用率和显存' {
+        (By-Id 'HomeLoad').Current.Name -match '^\d+%' -and
+            (By-Id 'MemoryReading').Current.Name -match '^\d+([.,]\d+)? GiB$'
+    }
     Open-Page 'SettingsItem' '设置'
     Expand-Control (By-Name '设备与诊断')
     Wait-Until '设备身份及诊断入口' { (By-Id 'DeviceDetail').Current.Name -match 'N515C-1007' -and (By-Id 'ExportButton').Current.IsEnabled }
