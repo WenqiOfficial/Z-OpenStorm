@@ -48,10 +48,12 @@
   <ItemGroup Condition="'$(StormPreview)' == 'true'">
     <Compile Include="../../tools/LayoutPreview.cs" Link="LayoutPreview.cs" />
     <LayoutPage Include="home;performance;lighting;profiles;settings" />
+    <LayoutPage Include="motion" Condition="'$(PreviewPage)' == 'motion'" />
+    <LayoutPage Include="interaction" Condition="'$(PreviewPage)' == 'interaction'" />
   </ItemGroup>
   <Target Name="PreviewLayouts" DependsOnTargets="Build" Condition="'$(StormPreview)' == 'true'">
     <Error Condition="'$(PreviewPage)' != 'all' and !@(LayoutPage->AnyHaveMetadataValue('Identity', '$(PreviewPage)'))"
-           Text="PreviewPage must be home, performance, lighting, profiles, settings or all." />
+           Text="PreviewPage must be home, performance, lighting, profiles, settings, motion, interaction or all." />
     <Exec Condition="'$(PreviewPage)' == 'all' or '$(PreviewPage)' == '%(LayoutPage.Identity)'"
           WorkingDirectory="$(MSBuildProjectDirectory)/../.." Timeout="15000" Command="&quot;$(TargetDir)$(TargetName).exe&quot; %(LayoutPage.Identity)" />
   </Target>

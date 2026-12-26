@@ -62,7 +62,7 @@ function Save-CurrentProfile([string]$name) {
     Set-Text (By-Name '名称') $name
     Click-Control (By-Name '保存')
     Wait-Until "保存设备方案 $name" {
-        (By-Id 'ProfileTitle').Current.Name -eq $name -and (By-Id 'SaveProfileButton').Current.IsEnabled
+        (By-Id 'Status').Current.Name -eq "已保存「$name」 · 未切换方案" -and (By-Id 'SaveProfileButton').Current.IsEnabled
     }
 }
 function Value-Of($control) { $control.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
@@ -92,6 +92,9 @@ if ($VerifyHardwareLogo) {
     if (Get-Process -Name FireStorm,ZOpenStorm.App -ErrorAction SilentlyContinue) { throw '请先关闭正在使用的灯控窗口。' }
     $null = New-Item -Path $EvidenceDirectory -ItemType Directory -Force
     $before = Read-Card 'before'
+    if (@($before.Records | Where-Object { [Convert]::FromHexString($_.Raw)[2] -ne 1 }).Count) {
+        throw '此检查仅适用于已在输出负载组的设备，未修改灯光。'
+    }
     $logo = [Convert]::FromHexString($before.Records[3].Raw)
     if ($logo[0] -ne 1 -or $logo[4] -ne 1 -or $logo[5] -ne 0 -or $logo[6] -notin @(0,5,11) -or $logo[11] -notin (2..100)) {
         throw '当前灯光设置不适合只调整一个亮度刻度。'
@@ -113,7 +116,10 @@ try {
     $window = $element::FromHandle($child.MainWindowHandle)
     if ($VerifyHardwareLogo) {
         Open-Page 'LightingNav' '灯光'
-        Wait-Until '实卡窗口已读取负载组 Logo' { (By-Id 'BrightnessValue').Current.Name -eq "$($logo[11])%" }
+        Wait-Until '实卡窗口已读取负载组 Logo' {
+            (By-Id 'ZoneTitle').Current.Name -match '^负载\s*/\s*Logo$' -and
+            (By-Id 'BrightnessValue').Current.Name -eq "$($logo[11])%"
+        }
         if ((By-Id 'UndoButton').Current.IsEnabled) { throw '设备已有撤销记录，本次测试保留它。' }
         $changedBrightness = [int]$logo[11] - 1
         (By-Id 'Brightness').GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue($changedBrightness)
@@ -121,14 +127,14 @@ try {
         $attempted = $true
         try {
             Click-Control (By-Id 'ApplyButton')
-            Wait-Until '实卡灯区应用成功' { (By-Id 'Status').Current.Name -eq '灯光已保存' }
+            Wait-Until '实卡灯区应用成功' { (By-Id 'Status').Current.Name -eq '已回读确认 · 负载 · Logo' }
             Verify-Records $before (Read-Card 'applied') $changedBrightness
             Write-Output 'PASS  独立进程核对六条记录，只有预期亮度发生变化'
         } finally {
             if ($attempted) {
                 Wait-Until '实卡可以撤销' { (By-Id 'UndoButton').Current.IsEnabled }
                 Click-Control (By-Id 'UndoButton')
-                Wait-Until '实卡已撤销' { (By-Id 'Status').Current.Name -eq '已撤销' }
+                Wait-Until '实卡已撤销' { (By-Id 'Status').Current.Name -eq '已撤销上次灯光写入' }
                 Verify-Records $before (Read-Card 'restored')
                 Write-Output 'PASS  六条实卡记录均恢复'
             }
@@ -172,9 +178,9 @@ try {
     Set-Text (By-Id 'HexBox') '#FFE4BD'
     Wait-Until '编辑草稿' { (By-Id 'ApplyButton').Current.IsEnabled }
     Click-Control (By-Id 'ApplyButton')
-    Wait-Until '应用并核对回读' { (By-Id 'Status').Current.Name -eq '灯光已保存' }
+    Wait-Until '应用并核对回读' { (By-Id 'Status').Current.Name -eq '已回读确认 · 负载 · Logo' }
     Click-Control (By-Id 'RingButton')
-    Wait-Until '选择顶部风扇圈' { (By-Id 'ZoneTitle').Current.Name -eq '顶部风扇圈' }
+    Wait-Until '选择顶部风扇圈' { (By-Id 'ZoneTitle').Current.Name -match '^负载\s*/\s*顶部风扇圈$' }
     Click-Control (By-Id 'LogoButton')
     Wait-Until '切回 Logo 保留已应用的颜色' { (Value-Of (By-Id 'HexBox')) -eq '#FFE4BD' }
     Click-Control (By-Id 'UndoButton')
@@ -185,25 +191,25 @@ try {
     Set-Text (By-Id 'HexBox') '#ABCDEF'
     Wait-Until '第二套灯光草稿可应用' { (By-Id 'ApplyButton').Current.IsEnabled }
     Click-Control (By-Id 'ApplyButton')
-    Wait-Until '保存方案前提交新配色' { (By-Id 'Status').Current.Name -eq '灯光已保存' }
+    Wait-Until '保存方案前提交新配色' { (By-Id 'Status').Current.Name -eq '已回读确认 · 负载 · Logo' }
     Open-Page 'ProfilesNav' '配置'
     Save-CurrentProfile '程序方案'
     Click-Control (Within (By-Id 'ProfileList') '默认方案  ·  默认')
     Click-Control (By-Id 'ApplyProfileButton')
-    Wait-Until '手动应用默认方案' { (By-Id 'ProfileState').Current.Name -match '默认方案.*手动' }
+    Wait-Until '手动应用默认方案' { (By-Id 'ProfileState').Current.Name -eq '当前 · 默认方案' -and (By-Id 'ProfileMode').Current.Name -eq '手动控制' }
     Open-Page 'LightingNav' '灯光'
     Wait-Until '手动方案已恢复基准色' { (Value-Of (By-Id 'HexBox')) -eq '#FF0000' }
     Expand-Control (By-Name '预设与输出')
-    Wait-Until '输出和预设可操作' { (By-Id 'OutputButton').Current.IsEnabled }
-    Click-Control (By-Name '保存预设')
+    Wait-Until '输出和预设可操作' { (By-Id 'OutputLoadButton').Current.IsEnabled }
+    Click-Control (By-Name '保存此区预设')
     Wait-Until '打开命名预设' { $null -ne (By-Name '名称') }
     (By-Name '名称').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('工作台')
     Click-Control (By-Name '保存')
     Wait-Until '预设已保存' { (By-Id 'Status').Current.Name -eq '预设已保存' }
-    Click-Control (By-Id 'OutputButton')
-    Wait-Until '手动切换反馈' { (By-Id 'Status').Current.Name -eq '已请求输出负载方案' }
+    Click-Control (By-Id 'OutputLoadButton')
+    Wait-Until '手动切换反馈' { (By-Id 'Status').Current.Name -eq '已切换到负载方案' }
     (By-Id 'LoadSwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-    Wait-Until '负载跟随启动' { (By-Id 'FollowStatus').Current.Name -match '已请求负载输出' }
+    Wait-Until '负载跟随启动' { (By-Id 'FollowStatus').Current.Name -match '负载输出' }
     (By-Id 'MusicSwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     Wait-Until '共享音频包络跟随启动' { (By-Id 'FollowStatus').Current.Name -match '音乐跟随中' -and (By-Id 'TrayButton').Current.IsEnabled }
     Click-Control (By-Id 'TrayButton')
@@ -231,9 +237,9 @@ try {
     Open-Page 'LightingNav' '灯光'
     Wait-Until '灯光页跟随控件已恢复' { (By-Id 'LoadSwitch').Current.IsEnabled -and (By-Id 'MusicSwitch').Current.IsEnabled }
     (By-Id 'LoadSwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-    Wait-Until '退出前启动负载跟随' { (By-Id 'FollowStatus').Current.Name -match '已请求负载输出' }
+    Wait-Until '退出前启动负载跟随' { (By-Id 'FollowStatus').Current.Name -match '负载输出' }
     (By-Id 'MusicSwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-    Wait-Until '退出前两种跟随同时运行' { (By-Id 'FollowStatus').Current.Name -match '已请求负载输出.*音乐跟随中' }
+    Wait-Until '退出前两种跟随同时运行' { (By-Id 'FollowStatus').Current.Name -match '负载输出.*音乐跟随中' }
     if (!$child.CloseMainWindow() -or !$child.WaitForExit(5000) -or $child.ExitCode -ne 0) {
         throw '跟随启用时关闭窗口失败。'
     }
@@ -253,10 +259,10 @@ try {
         (By-Name '显卡详情').Current.BoundingRectangle.Top -lt (By-Name '风扇转速').Current.BoundingRectangle.Top
     }
     Open-Page 'ProfilesNav' '配置'
-    Wait-Until '手动保持跨重启有效' { (By-Id 'ProfileState').Current.Name -match '手动' }
+    Wait-Until '手动保持跨重启有效' { (By-Id 'ProfileMode').Current.Name -match '手动覆盖' }
     $program = Start-Process -FilePath $path -ArgumentList '-n 90 127.0.0.1' -WindowStyle Hidden -PassThru
     Click-Control (By-Id 'ResumeAutomaticButton')
-    Wait-Until '程序路径命中后应用关联方案' { (By-Id 'ProfileState').Current.Name -match '程序方案.*自动' }
+    Wait-Until '程序路径命中后应用关联方案' { (By-Id 'ProfileState').Current.Name -eq '当前 · 程序方案' -and (By-Id 'ProfileMode').Current.Name -eq '自动运行' }
     Open-Page 'LightingNav' '灯光'
     Wait-Until '程序方案颜色已回读' { (Value-Of (By-Id 'HexBox')) -eq '#ABCDEF' }
     Stop-Process -Id $program.Id
