@@ -4,6 +4,50 @@ using ZOpenStorm.Core;
 
 namespace ZOpenStorm.Hardware.Windows;
 
+// One instance per explicit start. A failed A2 confirmation is never an instruction
+// to retry on the next timer tick. Audio can recover independently.
+internal sealed class FollowOutputs(DeviceSession session)
+{
+    public byte? Bank { get; private set; }
+    public byte? Level { get; private set; }
+    private string? failedSelection;
+
+    public void ResetLoad() => Bank = null;
+    public void ResetAudio() => Level = null;
+
+    public string UpdateLoad(int? pstate)
+    {
+        if (failedSelection != null) return failedSelection;
+        if (pstate is not (>= 0 and <= 15))
+        {
+            ResetLoad();
+            return "P-State 暂不可用";
+        }
+        var bank = DeviceSession.OutputBank(pstate.Value);
+        if (Bank != bank)
+        {
+            try { session.RequestBank(bank); }
+            catch (Exception error)
+            {
+                ResetLoad();
+                return failedSelection = $"负载跟随已暂停，请重新开启 · {error.Message}";
+            }
+            Bank = bank;
+        }
+        return bank == 0 ? "待机输出" : "负载输出";
+    }
+
+    public bool UpdateAudio(double peak)
+    {
+        var level = DeviceSession.Envelope(peak);
+        if (level == Level) return true;
+        Level = null;
+        if (!session.TrySendEnvelope(level)) return false;
+        Level = level;
+        return true;
+    }
+}
+
 [SupportedOSPlatform("windows")]
 public sealed class FollowService : IAsyncDisposable
 {
@@ -27,7 +71,7 @@ public sealed class FollowService : IAsyncDisposable
         var clock = Stopwatch.StartNew();
         long nextCheck = 0, audioRetry = 0;
         bool conflict = false, bound = false;
-        byte? sentBank = null, sentLevel = null;
+        var outputs = new FollowOutputs(session);
         string output = "", audioState = "";
         (bool, string, string) previous = default;
         while (!token.IsCancellationRequested)
@@ -37,29 +81,29 @@ public sealed class FollowService : IAsyncDisposable
             {
                 nextCheck = now + 1000;
                 conflict = !session.Identity.Demo && DeviceCatalog.FireStormRunning();
-                if (conflict) { sentBank = null; sentLevel = null; levelSent = bankSent = -1; }
+                if (conflict) { outputs.ResetLoad(); outputs.ResetAudio(); levelSent = bankSent = -1; }
                 if (!conflict && load)
                 {
                     try
                     {
                         var sample = session.SampleRecent();
-                        if (sample.PState is { } pstate)
-                        {
-                            var bank = DeviceSession.OutputBank(pstate);
-                            if (token.IsCancellationRequested) break;
-                            if (bank != sentBank) session.RequestBank(bank);
-                            sentBank = bank;
-                            bankSent = bank;
-                            output = bank == 0 ? "待机输出" : "负载输出";
-                        }
-                        else { output = "P-State 暂不可用"; sentBank = null; }
+                        if (token.IsCancellationRequested) break;
+                        output = outputs.UpdateLoad(sample.IsStale(DateTimeOffset.UtcNow) ? null : sample.PState);
+                        bankSent = outputs.Bank is byte bank ? bank : -1;
                     }
-                    catch (Exception ex) { output = ex.Message; sentBank = null; bankSent = -1; }
+                    catch (Exception ex) { output = ex.Message; outputs.ResetLoad(); bankSent = -1; }
                 }
                 if (audio && !conflict && !session.Identity.Demo && now >= audioRetry)
                 {
                     try { endpoint.Bind(endpointId); bound = true; }
-                    catch (Exception) { bound = false; audioState = "等待播放设备"; endpoint.Dispose(); }
+                    catch (Exception)
+                    {
+                        bound = false;
+                        outputs.ResetAudio();
+                        levelSent = -1;
+                        audioState = "等待播放设备";
+                        endpoint.Dispose();
+                    }
                 }
             }
             if (audio && !conflict && (bound || session.Identity.Demo) && now >= audioRetry && !token.IsCancellationRequested)
@@ -67,17 +111,13 @@ public sealed class FollowService : IAsyncDisposable
                 try
                 {
                     var peak = session.Identity.Demo ? (Math.Sin(now / 550d) + 1) / 2 : endpoint.Read();
-                    var level = DeviceSession.Envelope(peak);
-                    if (level != sentLevel && session.TrySendEnvelope(level))
-                    {
-                        sentLevel = level;
-                        levelSent = level;
-                    }
-                    audioState = "音乐跟随中";
+                    audioState = outputs.UpdateAudio(peak) ? "音乐跟随中" : "设备忙或等待恢复";
+                    levelSent = outputs.Level is byte level ? level : -1;
                 }
                 catch (Exception ex)
                 {
-                    sentLevel = null;
+                    outputs.ResetAudio();
+                    levelSent = -1;
                     audioState = ex.Message;
                     audioRetry = now + 1000;
                     bound = false;

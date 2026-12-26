@@ -253,7 +253,8 @@ public sealed partial class MainWindow
         SelectActiveBank();
         PaintEditor();
         UpdateProfileState();
-        Status.Text = current.RecoveryPending ? "上次写入中断，请先撤销上次灯光写入" :
+        Status.Text = current.ControlRecoveryPending ? "请先核对并恢复中断的控制操作" :
+            current.RecoveryPending ? "上次写入中断，请先撤销上次灯光写入" :
             HasLightingDraft ? "已重新读取灯光，当前修改已保留" : "已重新读取灯光";
     }
 

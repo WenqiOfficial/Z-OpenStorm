@@ -447,10 +447,12 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <ProgressRing x:Name="Progress" IsActive="False" Width="18" Height="18" Visibility="Collapsed"/>
                     <TextBlock x:Name="Status" Grid.Column="1" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" TextWrapping="Wrap"/>
                     <Button Grid.Column="2" x:Name="CancelReadButton" Content="取消" Visibility="Collapsed" Click="CancelRead"/>
+                    <Button Grid.Column="3" x:Name="RecoverControlsButton" Content="核对并恢复…" Visibility="Collapsed" Click="RecoverControlOperation"/>
                     <Button Grid.Column="2" x:Name="RetryLightsButton" Content="重新读取灯光" Visibility="Collapsed" Click="RetryLights"
                             ToolTipService.ToolTip="保留当前草稿，只重新读取设备，不重复写入"/>
                 </Grid>

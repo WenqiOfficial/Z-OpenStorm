@@ -84,8 +84,8 @@ internal sealed unsafe partial class Nvml
             if (value == expected.Current) return;
             Set(expected.Parameter, value);
             if (Read().Contains(expected with { Current = value })) return;
-            Set(expected.Parameter, expected.Current);
-            throw new IOException("参数回读不符，已请求恢复原值。请重新检测。");
+            // DeviceSession owns rollback, including the item whose write may have committed.
+            throw new IOException("参数写入后回读不符。");
         }
 
         private void Set(TuningParameter parameter, int value)

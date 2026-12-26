@@ -5,22 +5,44 @@ using System.Text;
 namespace ZOpenStorm.Core;
 
 public sealed record Snapshot(int Version, string Device, DateTimeOffset Captured, ZoneRecord[] Records);
-public sealed record ChangeJournal(Snapshot Before, Snapshot Desired, bool Complete);
+public sealed record ChangeJournal(Snapshot Before, Snapshot Desired, bool Complete)
+{
+    public Guid Operation { get; init; }
+    public ZoneKey[]? Attempted { get; init; }
+    public bool? UndoPower { get; init; }
+}
 public sealed record Preset(string Name, ZoneStyle Style);
 
 public sealed class LocalStore
 {
     private readonly string directory;
     public string DirectoryPath => directory;
+    internal string DeviceKey { get; }
     public LocalStore(string root, DeviceIdentity device)
     {
+        DeviceKey = device.Key;
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(device.Key)));
         directory = Path.Combine(root, key);
     }
     internal bool Exists(string name) => File.Exists(Path.Combine(directory, name + ".json"));
+    internal void CheckJournalPaths()
+    {
+        foreach (var name in new[] { "controls.json", "change.json", "original.json" })
+        {
+            var path = Path.Combine(directory, name);
+            try
+            {
+                if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new IOException($"恢复记录路径无效 · {name}");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
     internal T? Load<T>(string name) where T : class => JsonFile.Load<T>(Path.Combine(directory, name + ".json"));
     internal void Save<T>(string name, T value) => JsonFile.Save(Path.Combine(directory, name + ".json"), value);
     internal void ClearJournal() => File.Delete(Path.Combine(directory, "change.json"));
+    internal void ClearControls() => File.Delete(Path.Combine(directory, "controls.json"));
     public IReadOnlyList<Preset> Presets() => Load<PresetFile>("presets") switch
     {
         null => [],
@@ -59,12 +81,27 @@ public sealed class LocalStore
 public static class JsonFile
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JournalOptions = new()
+    {
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false
+    };
 
     public static T? Load<T>(string path) where T : class
     {
         if (!File.Exists(path)) return null;
-        return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options)
-            ?? throw new InvalidDataException($"无法读取 {Path.GetFileName(path)}。");
+        bool journal = typeof(T) == typeof(ControlJournal) || typeof(T) == typeof(ChangeJournal) ||
+            typeof(T) == typeof(Snapshot);
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), journal ? JournalOptions : Options)
+                ?? throw new InvalidDataException($"无法读取 {Path.GetFileName(path)}。");
+        }
+        catch (JsonException ex) when (journal)
+        {
+            throw new InvalidDataException($"恢复文件 {Path.GetFileName(path)} 不完整。", ex);
+        }
     }
 
     public static void Save<T>(string path, T value)

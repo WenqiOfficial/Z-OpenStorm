@@ -15,16 +15,85 @@ namespace ZOpenStorm.App;
 public sealed partial class MainWindow
 {
     private FanSchedule[] currentCooling = [];
+    private FanChannelState[] coolingStates = [];
+    private string coolingReadError = "";
+    private bool readingCooling;
     private FanLimits? coolingLimits;
     private readonly Dictionary<int, CoolingDraft> coolingDrafts = [];
     private bool loadingCooling;
-    private bool HasCoolingDraft => coolingDrafts.Count != 0 || curveDrag != null ||
+    private bool HasCoolingDraft => coolingDrafts.Count != 0 || EditingCurve;
+    private bool EditingCurve => curveDrag != null ||
         (PendingNumberEdit() is { } editing && curveNodes.Any(node => node.Editor == editing));
     private static IReadOnlyList<int> CurveTemperatures => FanSchedule.Temperatures;
 
     // Empty points mean this application has not taken control of the channel.
     private CurvePoint[] AppliedCooling(int channel) =>
         currentCooling.FirstOrDefault(schedule => schedule.Channel == channel)?.Points ?? [];
+
+    private FanChannelState? CoolingState(int channel) =>
+        coolingStates.FirstOrDefault(state => state.Channel == channel);
+
+    private bool CoolingKnown(int channel) => CoolingState(channel) switch
+    {
+        { Ownership: FanOwnership.DriverAutomatic } => AppliedCooling(channel).Length == 0,
+        { Ownership: FanOwnership.LocalManual, Schedule: { } plan } => plan.Points.SequenceEqual(AppliedCooling(channel)),
+        _ => false
+    };
+
+    private bool CoolingConfirmed(int channel, CoolingDraft draft) =>
+        (session?.Fans == null || CoolingKnown(channel)) && draft.Matches(AppliedCooling(channel));
+
+    private string CurrentCoolingText(int channel)
+    {
+        var state = CoolingState(channel);
+        var target = state?.TargetPercent is int value ? $" · 驱动目标 {value}%" : "";
+        return state?.Ownership switch
+        {
+            FanOwnership.DriverAutomatic when CoolingKnown(channel) => "驱动自动" + target,
+            FanOwnership.ExternalManual => "外部手动" + target,
+            FanOwnership.LocalManual when CoolingKnown(channel) => CoolingSummary(AppliedCooling(channel)) + target,
+            FanOwnership.RecoveryPending => "自动交还待确认" + target,
+            _ => "策略未知"
+        };
+    }
+
+    private void SetCoolingStates(FanChannelState[] states, string error = "")
+    {
+        coolingReadError = error;
+        coolingStates = states;
+        currentCooling = states.Select(state => state.Schedule).OfType<FanSchedule>().ToArray();
+    }
+
+    private async void ReadCoolingStates(object? sender, object args)
+    {
+        if (closed || background || busy || readingCooling || session is not { Fans: IFanStateSource source } current)
+            return;
+        var baseline = currentCooling;
+        var previous = coolingStates;
+        readingCooling = true;
+        FanChannelState[] states;
+        string error = "";
+        try { states = await Task.Run(source.ReadStates); }
+        catch (Exception ex) { states = []; error = ex.Message; }
+        finally { readingCooling = false; }
+        // A profile switch or manual edit can finish while a poll is outstanding.
+        if (closed || busy || current != session || baseline != currentCooling || previous != coolingStates) return;
+
+        bool changed = error != coolingReadError || states.Length != coolingStates.Length || states.Any(state =>
+            CoolingState((int)state.Channel) is not { } old || state.Ownership != old.Ownership ||
+            state.CanSet != old.CanSet || state.Detail != old.Detail ||
+            !(state.Schedule?.Points ?? []).SequenceEqual(old.Schedule?.Points ?? []) ||
+            !(state.Schedule?.Points ?? []).SequenceEqual(AppliedCooling((int)state.Channel)));
+        if (changed)
+        {
+            SetCoolingStates(states, error);
+            if (!EditingCurve) DisplayCooling();
+            else UpdateCoolingActions();
+            UpdateProfileState();
+        }
+        else coolingStates = states;
+        CurrentCoolingLabel.Text = $"当前  {CurrentCoolingText(CoolingChannel.SelectedIndex)}";
+    }
 
     private sealed record CoolingDraft(FanMode Mode, int Duty, double[] Curve)
     {
@@ -62,12 +131,14 @@ public sealed partial class MainWindow
     private void ConfigureCooling(FanLimits? limits)
     {
         EndCurveDrag();
+        timer.Tick -= ReadCoolingStates;
         coolingLimits = limits;
-        currentCooling = [];
+        SetCoolingStates([]);
         coolingDrafts.Clear();
         PendingChannels.Text = "";
         CoolingPanel.Visibility = ShowWhen(limits != null);
         if (limits == null) return;
+        if (session?.Fans is IFanStateSource) timer.Tick += ReadCoolingStates;
         loadingCooling = true;
         try
         {
@@ -119,14 +190,16 @@ public sealed partial class MainWindow
         EndCurveDrag();
         // A reload updates the baseline for every channel, including those currently off screen.
         foreach (var (id, edit) in coolingDrafts.ToArray())
-            if (edit.Matches(AppliedCooling(id))) coolingDrafts.Remove(id);
+            if (CoolingConfirmed(id, edit)) coolingDrafts.Remove(id);
         var applied = AppliedCooling(channel);
         var draft = coolingDrafts.GetValueOrDefault(channel);
         var mode = draft?.Mode ?? applied.Length switch { 0 => FanMode.Automatic, 1 => FanMode.Manual, _ => FanMode.Curve };
         loadingCooling = true;
         try
         {
-            CoolingMode.SelectedIndex = (int)mode;
+            bool unconfirmed = session?.Fans != null && !CoolingKnown(channel);
+            CoolingMode.PlaceholderText = "策略待确认";
+            CoolingMode.SelectedIndex = unconfirmed && draft == null ? -1 : (int)mode;
             FanDuty.Value = draft?.Duty ?? (applied.Length == 1 ? applied[0].DutyPercent :
                 Math.Clamp(65, limits.MinPercent, limits.MaxPercent));
             DutyValue.Text = $"{FanDuty.Value:0}%";
@@ -137,7 +210,7 @@ public sealed partial class MainWindow
                     Math.Clamp(defaults[node.Index], limits.MinPercent, limits.MaxPercent);
                 node.Editor.Value = draft?.Curve[node.Index] ?? node.LastValue;
             }
-            CurrentCoolingLabel.Text = $"当前  {CoolingSummary(applied)}";
+            CurrentCoolingLabel.Text = $"当前  {CurrentCoolingText(channel)}";
             var others = coolingDrafts.Keys.Where(index => index != channel).Order().Select(index => index + 1).ToArray();
             PendingChannels.Text = others.Length == 0 ? "" : $"其他待应用 · 风扇 {string.Join("、", others)}";
             ApplyFanButton.Content = $"应用风扇 {channel + 1}";
@@ -167,20 +240,35 @@ public sealed partial class MainWindow
     private void UpdateCoolingActions()
     {
         int channel = CoolingChannel.SelectedIndex;
-        if (loadingCooling || coolingLimits is not { } limits || channel < 0 || CoolingMode.SelectedIndex < 0) return;
+        if (loadingCooling || coolingLimits is not { } limits || channel < 0) return;
+        var state = CoolingState(channel);
+        bool editable = session?.Fans == null || (CoolingKnown(channel) && state?.CanSet == true);
+        CoolingMode.IsEnabled = editable;
+        FanDuty.IsEnabled = editable && limits.MinPercent < limits.MaxPercent;
+        foreach (var node in curveNodes) node.IsEnabled = node.Editor.IsEnabled = FanDuty.IsEnabled;
+        FanState.Text = session?.Fans?.Status is { Length: > 0 } error ? error :
+            coolingReadError.Length > 0 ? coolingReadError :
+            state?.Detail is { Length: > 0 } detail ? detail :
+            state?.Ownership == FanOwnership.ExternalManual ? "该通道由其他程序控制。" :
+            CoolingMode.SelectedIndex <= 0 ? "" : "80 °C 请求上限 · 85 °C 请求自动";
+        if (CoolingMode.SelectedIndex < 0)
+        {
+            FixedFan.Visibility = CurvePanel.Visibility = Visibility.Collapsed;
+            PendingCoolingLabel.Text = "";
+            CancelFanButton.IsEnabled = ApplyFanButton.IsEnabled = false;
+            return;
+        }
         var draft = new CoolingDraft((FanMode)CoolingMode.SelectedIndex, (int)Math.Round(FanDuty.Value),
             curveNodes.Select(node => node.Editor.Value).ToArray());
         int invalid = draft.InvalidPoint(limits);
-        bool dirty = !draft.Matches(AppliedCooling(channel));
+        bool dirty = !CoolingConfirmed(channel, draft);
         if (dirty) coolingDrafts[channel] = draft;
         else coolingDrafts.Remove(channel);
         FixedFan.Visibility = ShowWhen(draft.Mode == FanMode.Manual);
         CurvePanel.Visibility = ShowWhen(draft.Mode == FanMode.Curve);
         PendingCoolingLabel.Text = !dirty ? "" : invalid >= 0 ? "   →   待修正" : $"   →   待应用  {draft.Summary}";
-        FanState.Text = session?.Fans?.Status is { Length: > 0 } error ? error :
-            draft.Mode == FanMode.Automatic ? "" : "80 °C 全速 · 85 °C 自动";
         CancelFanButton.IsEnabled = dirty;
-        ApplyFanButton.IsEnabled = dirty && invalid < 0;
+        ApplyFanButton.IsEnabled = editable && dirty && invalid < 0;
         if (draft.Mode != FanMode.Curve) return;
         CurveWarning.Visibility = ShowWhen(invalid >= 0);
         CurveHint.Visibility = ShowWhen(invalid < 0);
@@ -194,47 +282,40 @@ public sealed partial class MainWindow
     private async void ApplyCooling(object sender, RoutedEventArgs args) => await Work(async () =>
     {
         int index = CoolingChannel.SelectedIndex;
-        if (session?.Fans is not { } fans || curveDrag != null || !coolingDrafts.TryGetValue(index, out var draft) ||
-            draft.InvalidPoint(fans.Limits) >= 0 || draft.Matches(AppliedCooling(index))) return;
+        if (session is not { Fans: { } fans } currentSession || fans is not IFanStateSource source ||
+            !CoolingKnown(index) || CoolingState(index)?.CanSet != true || curveDrag != null ||
+            !coolingDrafts.TryGetValue(index, out var draft) ||
+            draft.InvalidPoint(fans.Limits) >= 0 || CoolingConfirmed(index, draft)) return;
         uint channel = (uint)index;
         var points = draft.Points();
         if (draft.Mode != FanMode.Automatic)
         {
             new FanSchedule(channel, points).Validate(fans.Limits);
             if (!await Confirm($"接管风扇 {channel + 1}？",
-                $"{CoolingText(points)}\n80 °C 起全速，85 °C 或正常退出时恢复驱动自动控制。", "应用")) return;
+                $"{CoolingText(points)}\n80 °C 起请求驱动上限，85 °C 或正常退出时请求交还驱动自动控制。", "应用")) return;
         }
-        if (closed || session?.Fans != fans || !coolingDrafts.TryGetValue(index, out var pending) || !pending.Matches(points)) return;
+        if (closed || session != currentSession || !coolingDrafts.TryGetValue(index, out var pending) || !pending.Matches(points)) return;
         writingRecords = true;
         try
         {
             Status.Text = "";
             Exception? failure = null;
-            try
-            {
-                await Task.Run(() =>
-                {
-                    switch (draft.Mode)
-                    {
-                        case FanMode.Automatic: fans.RestoreAutomatic(channel); break;
-                        case FanMode.Manual: fans.SetDuty(channel, draft.Duty); break;
-                        case FanMode.Curve: fans.SetCurve(channel, points); break;
-                    }
-                });
-            }
+            try { await Task.Run(() => currentSession.SetCooling(channel, points)); }
             catch (Exception ex) { failure = ex; }
             // A failed write can release other active channels as a safety measure.
-            try { currentCooling = await Task.Run(fans.Capture); }
+            try { SetCoolingStates(await Task.Run(source.ReadStates)); }
             catch (Exception readError)
             {
                 var prefix = failure == null ? "" : $"{failure.Message} · ";
-                CurrentCoolingLabel.Text = "当前策略待确认";
+                SetCoolingStates([], readError.Message);
+                DisplayCooling();
+                UpdateProfileState();
                 throw new IOException($"{prefix}无法确认散热策略，已保留编辑值 · {readError.Message}");
             }
             DisplayCooling();
             UpdateProfileState();
             if (failure != null) throw new IOException(failure.Message);
-            if (!draft.Matches(AppliedCooling(index))) throw new IOException("散热策略未生效，已保留修改。");
+            if (!CoolingConfirmed(index, draft)) throw new IOException("散热策略未确认，已保留修改。");
             Status.Text = $"风扇 {channel + 1} 已应用 · {CoolingSummary(points)}";
         }
         finally { writingRecords = false; }

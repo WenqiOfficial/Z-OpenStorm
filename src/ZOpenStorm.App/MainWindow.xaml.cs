@@ -190,7 +190,8 @@ public sealed partial class MainWindow : Window
         LoadProfiles();
         SetPresets(session.Store.Presets());
         await LoadScene();
-        Status.Text = "";
+        Status.Text = selected.ControlRecoveryPending ? "上次控制操作未完成，自动操作已暂停" :
+            selected.RecoveryPending ? "上次灯光写入中断，请先撤销" : "";
     }
     private async Task Work(Func<Task> operation, bool cancellable = false)
     {
@@ -229,7 +230,9 @@ public sealed partial class MainWindow : Window
     {
         bool retry = !busy && reconnect && records.Length == 0 && session?.Identity.HasLighting == true;
         RetryLightsButton.Visibility = ShowWhen(retry);
-        StatusStrip.Visibility = ShowWhen(busy || retry || Status.Text.Length > 0);
+        var recovery = session?.ControlRecoveryPending == true;
+        RecoverControlsButton.Visibility = ShowWhen(!busy && recovery);
+        StatusStrip.Visibility = ShowWhen(busy || retry || recovery || Status.Text.Length > 0);
     }
     private void EnableControls()
     {
@@ -247,8 +250,8 @@ public sealed partial class MainWindow : Window
         FansPage.IsEnabled = !busy;
         ExportButton.IsEnabled = !busy;
         ImportModelButton.IsEnabled = !busy && session != null;
-        RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup;
-        UndoButton.IsEnabled = lighting && !busy && session!.CanUndo;
+        RestoreButton.IsEnabled = lighting && !busy && session!.HasBackup && !session.ControlRecoveryPending;
+        UndoButton.IsEnabled = lighting && !busy && session!.CanUndo && !session.ControlRecoveryPending;
         EnableLightingActions();
         HomeLightControls.IsEnabled = !busy;
         HomeLightControls.Visibility = ShowWhen(lighting);

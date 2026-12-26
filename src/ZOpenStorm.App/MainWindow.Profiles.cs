@@ -392,7 +392,7 @@ public sealed partial class MainWindow
         var ranges = captureTuning ? await Task.Run(current.Tuning) : [];
         if (captureTuning && !ranges.Select(item => item.Parameter).SequenceEqual(currentTuning.Select(item => item.Parameter)))
             throw new InvalidOperationException("驱动可用参数已变化，请重新检测。");
-        var schedules = captureCooling ? await Task.Run(current.Fans!.Capture) : null;
+        var schedules = captureCooling ? await Task.Run(current.CaptureCooling) : null;
         if (closed) return;
         var saved = LightingProfile.Capture(name, current.Identity.Key, actual, ranges, schedules);
         if (profiles.Automatic && saved.HasControls &&
@@ -482,7 +482,9 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    currentCooling = await Task.Run(fans.Capture);
+                    if (fans is IFanStateSource source)
+                        SetCoolingStates(await Task.Run(source.ReadStates));
+                    currentCooling = await Task.Run(current.CaptureCooling);
                     if (!closed) DisplayCooling();
                 }
                 catch (Exception error) { errors.Add($"散热策略未确认 · {error.Message}"); }
@@ -525,6 +527,35 @@ public sealed partial class MainWindow
             if (!closed) UpdateProfileState();
         }
     }
+
+    private async void RecoverControlOperation(object sender, RoutedEventArgs args) => await Work(async () =>
+    {
+        if (session is not { ControlRecoveryPending: true } current ||
+            !await Confirm("核对并恢复中断的操作？",
+                $"{current.Identity.Name}\n检查本次操作涉及的风扇、性能和灯光。已交还驱动的风扇将保留自动模式，不重新接管。保留外部修改和当前草稿。", "核对并恢复")) return;
+        if (closed || current != session) return;
+        writingRecords = true;
+        try
+        {
+            Status.Text = "正在核对中断的操作…";
+            await Task.Run(() => current.RecoverControls(keepDriverAutomatic: true));
+            var report = await Task.Run(() => DeviceReport.Read(current, []));
+            if (closed || current != session) return;
+            ShowTuning(report.Tuning, preserveDrafts: true);
+            SetRecords(report.Records);
+            reconnect = current.Identity.HasLighting && report.Records.Length != 6;
+            if (report.Records.Length > 0) PaintEditor();
+            if (current.Fans is IFanStateSource source)
+            {
+                SetCoolingStates(await Task.Run(source.ReadStates));
+                if (!closed) DisplayCooling();
+            }
+            UpdateProfileState();
+            if (report.Issues.Length > 0) Warning(string.Join("\n", report.Issues));
+            Status.Text = "已完成恢复核对，已交还的风扇保持自动模式";
+        }
+        finally { writingRecords = false; }
+    });
 
     private async Task CheckAutomaticProfile()
     {

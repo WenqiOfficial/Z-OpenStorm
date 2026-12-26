@@ -70,10 +70,12 @@ internal sealed class WindowsDevice(NvApi api, nint handle, DeviceIdentity id) :
 {
     private readonly Lazy<nint> performanceDevice = new(() => Nvml.Bind(id));
     private readonly Lazy<Nvml.Controls?> controls = new(() => Nvml.Probe(id));
-    public ITuningControl? Tuning => controls.Value;
-    public IFanControl? FanControl => controls.Value?.Fans;
+    public ITuningControl? Tuning => BoardCatalog.Verified(Identity)?.AllowTuning == true ? controls.Value : null;
+    public IFanControl? FanControl => BoardCatalog.Verified(Identity) is { AllowCooling: true } board &&
+        controls.Value?.Fans is { } fans && fans.Limits.Count == board.FanChannels ? fans : null;
     public DeviceIdentity Identity { get; private set; } = id;
     private ILightingController? lighting;
+    private long lastEnvelope;
     private ILightingController Lighting => lighting ?? throw new NotSupportedException("缺少匹配的灯控器。");
 
     internal string IdentifyController()
@@ -89,9 +91,31 @@ internal sealed class WindowsDevice(NvApi api, nint handle, DeviceIdentity id) :
     }
 
     public Telemetry Sample() => api.Sample(handle) with { Performance = Nvml.Sample(performanceDevice.Value) };
+    public void CheckWriteAccess(bool lighting, bool streaming = false)
+    {
+        if (DeviceCatalog.FireStormRunning())
+            throw new InvalidOperationException("FireStorm 正在运行，暂停控制操作。");
+        if (BoardCatalog.Verified(Identity) == null) throw new NotSupportedException("设备未登记。");
+        var live = api.Describe(handle);
+        // Check the GPU on every request. Re-identify the controller on first use,
+        // after an error or an idle gap, without a 100 ms I²C selector per audio sample.
+        var verifyController = !streaming || lastEnvelope == 0 || Environment.TickCount64 - lastEnvelope >= 1000;
+        if (live.Bus == null || live.Slot == null || live.Driver != Identity.Driver ||
+            (live with { Controller = Identity.Controller }).Key != Identity.Key ||
+            (lighting && verifyController && Lighting.Identify() != Identity.Controller))
+        {
+            lastEnvelope = 0;
+            throw new IOException("设备、驱动或控制器已变化，请重新检测。");
+        }
+    }
     public ZoneRecord ReadZone(ZoneKey key) => Lighting.ReadZone(key);
     public void WriteZone(ZoneRecord record) => Lighting.WriteZone(record);
     public void SetPower(bool enabled) => Lighting.SetPower(enabled);
     public void RequestBank(byte bank) => Lighting.RequestBank(bank);
-    public void SendEnvelope(byte level) => Lighting.SendEnvelope(level);
+    public void SendEnvelope(byte level)
+    {
+        lastEnvelope = 0;
+        Lighting.SendEnvelope(level);
+        lastEnvelope = Environment.TickCount64;
+    }
 }

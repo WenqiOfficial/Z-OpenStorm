@@ -17,6 +17,8 @@ public sealed record LightLayout(byte? Side, byte? Fans, byte? Rear);
 
 public sealed record BoardDefinition(string Controller, int FanChannels, LightLayout Lights)
 {
+    public bool AllowCooling { get; init; }
+    public bool AllowTuning { get; init; }
     public bool Matches(DeviceIdentity device) =>
         device.Controller == Controller && device.Bus.HasValue && device.Slot.HasValue;
 }
@@ -24,7 +26,10 @@ public sealed record BoardDefinition(string Controller, int FanChannels, LightLa
 public static class BoardCatalog
 {
     public static readonly BoardDefinition SupremePlus = new("N515C-1007", 2,
-        new(Side: 0, Fans: 1, Rear: null));
+        new(Side: 0, Fans: 1, Rear: null)) { AllowCooling = true, AllowTuning = true };
+
+    public static BoardDefinition? Verified(DeviceIdentity device) =>
+        Resolve(device) is { } board && board.Matches(device) ? board : null;
     public static BoardDefinition? Resolve(DeviceIdentity device) => (device.PciId, device.SubsystemId) switch
     {
         (0x1E0710DE, 0x251319DA) => SupremePlus,
@@ -90,6 +95,10 @@ public interface IStormDevice
     string LockKey => DeviceLock.BusKey(Identity);
     IFanControl? FanControl => null;
     ITuningControl? Tuning => null;
+    void CheckWriteAccess(bool lighting, bool streaming = false)
+    {
+        if (!Identity.Demo) throw new NotSupportedException("该设备没有写入适配器。");
+    }
     Telemetry Sample();
     ZoneRecord ReadZone(ZoneKey key);
     void WriteZone(ZoneRecord record);
