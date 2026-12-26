@@ -1,9 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Shapes;
-using Windows.Foundation;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using ZOpenStorm.Core;
 using ZOpenStorm.Hardware.Windows;
 
@@ -13,152 +12,13 @@ public sealed partial class MainWindow
 {
     private readonly Dictionary<TuningParameter, int> initialValues = [];
     private TuningRange[] currentTuning = [];
-    private FanSchedule[] currentCooling = [];
-    private static IReadOnlyList<int> CurveTemperatures => FanSchedule.Temperatures;
 
     private void ConfigurePerformance(DeviceReport report)
     {
         initialValues.Clear();
-        currentCooling = [];
+        ConfigureCooling(report.FanLimits);
         ShowTuning(report.Tuning);
-        if (report.FanLimits is not { } limits) return;
-        CoolingPanel.Visibility = Visibility.Visible;
-        CoolingChannel.ItemsSource = Enumerable.Range(1, limits.Count).Select(i => $"NVML 风扇 {i}").ToArray();
-        CoolingChannel.SelectedIndex = CoolingMode.SelectedIndex = 0;
-        FanDuty.Minimum = limits.MinPercent;
-        FanDuty.Maximum = limits.MaxPercent;
-        FanDuty.Value = Math.Clamp(65, limits.MinPercent, limits.MaxPercent);
-        CurveEditor.Children.Clear();
-        int[] defaults = [35, 45, 70, 100];
-        for (int i = 0; i < CurveTemperatures.Count; i++)
-        {
-            var input = new NumberBox
-            {
-                Header = $"{CurveTemperatures[i]} °C", Minimum = limits.MinPercent, Maximum = limits.MaxPercent,
-                Value = Math.Clamp(defaults[i], limits.MinPercent, limits.MaxPercent),
-                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
-            };
-            input.ValueChanged += (_, _) => DrawCoolingCurve();
-            Grid.SetColumn(input, i);
-            CurveEditor.Children.Add(input);
-        }
-        DisplayCooling();
-        ArrangePerformance();
     }
-
-    private static string CoolingText(CurvePoint[] points) => points.Length switch
-    {
-        0 => "驱动自动",
-        1 => $"固定 {points[0].DutyPercent}%",
-        _ => string.Join("  ·  ", points.Select(p => $"{p.Celsius} °C / {p.DutyPercent}%"))
-    };
-
-    private void DisplayCooling()
-    {
-        if (CoolingChannel.SelectedIndex < 0 || CurveEditor.Children.Count != CurveTemperatures.Count) return;
-        var points = currentCooling.FirstOrDefault(item => item.Channel == CoolingChannel.SelectedIndex)?.Points ?? [];
-        CoolingMode.SelectedIndex = points.Length switch { 0 => 0, 1 => 1, _ => 2 };
-        if (points.Length == 1) FanDuty.Value = points[0].DutyPercent;
-        if (points.Length == CurveTemperatures.Count)
-            for (int i = 0; i < points.Length; i++) ((NumberBox)CurveEditor.Children[i]).Value = points[i].DutyPercent;
-        FanState.Text = $"当前   {CoolingText(points)}";
-    }
-
-    private void ShowCooling(object sender, SelectionChangedEventArgs args)
-    {
-        if (CurveEditor == null) return;
-        if (ReferenceEquals(sender, CoolingChannel)) DisplayCooling();
-        FixedFan.Visibility = ShowWhen(CoolingMode.SelectedIndex == 1);
-        CurvePanel.Visibility = ShowWhen(CoolingMode.SelectedIndex == 2);
-        ApplyFanButton.IsEnabled = CoolingMode.SelectedIndex >= 0;
-        DrawCoolingCurve();
-    }
-
-    private void ResizeCoolingChart(object sender, SizeChangedEventArgs args) => DrawCoolingCurve();
-
-    private void DrawCoolingCurve()
-    {
-        if (CurveEditor == null || CoolingMode.SelectedIndex != 2 || CurveEditor.Children.Count != CurveTemperatures.Count) return;
-        var width = CurveChart.ActualWidth;
-        var height = CurveChart.ActualHeight;
-        if (width < 16 || height < 16) return;
-        if (CurveChart.Children.Count == 0)
-        {
-            CurveChart.Children.Add(new Polyline { Stroke = Accent, StrokeThickness = 2 });
-            for (int i = 0; i < CurveTemperatures.Count; i++)
-            {
-                CurveChart.Children.Add(new Line { Stroke = Accent, Opacity = .18, StrokeThickness = 1 });
-                CurveChart.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = Accent });
-            }
-        }
-        var line = (Polyline)CurveChart.Children[0];
-        line.Points.Clear();
-        double previous = 0;
-        for (int i = 0; i < CurveTemperatures.Count; i++)
-        {
-            var value = ((NumberBox)CurveEditor.Children[i]).Value;
-            if (!double.IsFinite(value) || value < previous)
-            {
-                CurveChart.Opacity = 0;
-                CurveHint.Text = "请按温度从低到高填写持平或递增的占空比。";
-                ApplyFanButton.IsEnabled = false;
-                return;
-            }
-            previous = value;
-            var x = (i + .5) * width / CurveTemperatures.Count;
-            var y = 6 + (height - 12) * (1 - value / 100);
-            var guide = (Line)CurveChart.Children[1 + i * 2];
-            guide.X1 = guide.X2 = x;
-            guide.Y1 = y;
-            guide.Y2 = height;
-            var handle = CurveChart.Children[2 + i * 2];
-            Canvas.SetLeft(handle, x - 5);
-            Canvas.SetTop(handle, y - 5);
-            line.Points.Add(new Point(x, y));
-        }
-        CurveChart.Opacity = 1;
-        CurveHint.Text = "占空比 (%)   ·   80 °C 起全速，85 °C 恢复自动";
-        ApplyFanButton.IsEnabled = true;
-    }
-
-    private void DutyChanged(object sender, RangeBaseValueChangedEventArgs args)
-    {
-        if (DutyValue != null) DutyValue.Text = $"{args.NewValue:0}%";
-    }
-
-    private async void ApplyCooling(object sender, RoutedEventArgs args) => await Work(async () =>
-    {
-        if (session?.Fans is not { } fans || CoolingChannel.SelectedIndex < 0) return;
-        uint channel = (uint)CoolingChannel.SelectedIndex;
-        var mode = (FanMode)CoolingMode.SelectedIndex;
-        int duty = (int)FanDuty.Value;
-        CurvePoint[] curve = [];
-        if (mode == FanMode.Curve)
-        {
-            curve = CurveEditor.Children.Cast<NumberBox>().Select((box, i) =>
-                new CurvePoint(CurveTemperatures[i], checked((int)Math.Round(box.Value)))).ToArray();
-        }
-        var summary = mode == FanMode.Manual ? $"固定 {duty}%" : CoolingText(curve);
-        if (mode != FanMode.Automatic && !await Confirm($"接管风扇 {channel+1}？",
-            $"{summary}\n80 °C 起全速，85 °C 或正常退出时恢复驱动自动控制。", "应用")) return;
-        writingRecords = true;
-        try
-        {
-            await Task.Run(() =>
-            {
-                switch (mode)
-                {
-                    case FanMode.Automatic: fans.RestoreAutomatic(channel); break;
-                    case FanMode.Manual: fans.SetDuty(channel, duty); break;
-                    case FanMode.Curve: fans.SetCurve(channel, curve); break;
-                }
-            });
-            currentCooling = fans.Capture();
-            DisplayCooling();
-            UpdateProfileState();
-        }
-        finally { writingRecords = false; }
-    });
 
     private static (string Title, string Unit, int Scale) TuningLabel(TuningParameter parameter) => parameter switch
     {
@@ -170,8 +30,19 @@ public sealed partial class MainWindow
 
     private readonly Dictionary<TuningParameter, NumberBox> tuningInputs = [];
 
+    // NumberBox commits on Enter or focus loss. Automatic rules must also respect a number mid-edit.
+    private NumberBox? PendingNumberEdit()
+    {
+        if (FansPage?.Visibility != Visibility.Visible || FansPage.XamlRoot is not { } root ||
+            FocusManager.GetFocusedElement(root) is not TextBox text) return null;
+        for (var parent = VisualTreeHelper.GetParent(text); parent != null; parent = VisualTreeHelper.GetParent(parent))
+            if (parent is NumberBox box) return box.Text != text.Text ? box : null;
+        return null;
+    }
+
     private bool HasTuningDraft => tuningInputs.Values.Any(input => !double.IsFinite(input.Value)) ||
-        currentTuning.Any(range => ProposedValue(range) != range.Current);
+        currentTuning.Any(range => ProposedValue(range) != range.Current) ||
+        (PendingNumberEdit() is { } editing && tuningInputs.ContainsValue(editing));
 
     private int ProposedValue(TuningRange range) =>
         checked((int)Math.Round(tuningInputs[range.Parameter].Value * TuningLabel(range.Parameter).Scale));
@@ -184,12 +55,28 @@ public sealed partial class MainWindow
         bool fans = fanRows.Count > 0 || CoolingPanel.Visibility == Visibility.Visible;
         ThermalPanel.Visibility = ShowWhen(fans);
         bool split = tuning && fans && FansPage.ActualWidth >= 846;
+        JumpToFans.Visibility = ShowWhen(tuning && fans && !split);
         ArrangePair(FansPage, TuningPanel, ThermalPanel, split, new GridLength(1.1, GridUnitType.Star));
         Grid.SetRow(ThermalPanel, !split && tuning ? 1 : 0);
     }
 
-    private void ShowTuning(TuningRange[] ranges)
+    private void ShowTuning(TuningRange[] ranges, bool preserveDrafts = false)
     {
+        // Keep only intentional changes. Unedited rows must follow any external driver changes.
+        var pending = new Dictionary<TuningParameter, double>();
+        if (preserveDrafts)
+        {
+            foreach (var before in currentTuning)
+            {
+                var input = tuningInputs[before.Parameter].Value;
+                int? target = double.IsFinite(input) ? ProposedValue(before) : null;
+                if (target == before.Current) continue;
+                var next = ranges.FirstOrDefault(item => item.Parameter == before.Parameter);
+                if (next == null || target < next.Minimum || target > next.Maximum)
+                    throw new InvalidOperationException("驱动可用参数或范围已变化，请重新检测。");
+                pending.Add(before.Parameter, input);
+            }
+        }
         currentTuning = ranges;
         TuningPanel.Visibility = ShowWhen(ranges.Length > 0);
         TuningRows.Children.Clear();
@@ -201,12 +88,13 @@ public sealed partial class MainWindow
             var editor = new NumberBox
             {
                 Minimum = range.Minimum/(double)scale, Maximum = range.Maximum/(double)scale,
-                Value = range.Current/(double)scale, Width = 112,
+                Value = pending.GetValueOrDefault(range.Parameter, range.Current/(double)scale), Width = 112,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
             };
             var slider = new Slider
             {
-                Minimum = editor.Minimum, Maximum = editor.Maximum, Value = editor.Value,
+                Minimum = editor.Minimum, Maximum = editor.Maximum,
+                Value = double.IsFinite(editor.Value) ? editor.Value : range.Current/(double)scale,
                 Foreground = Accent, StepFrequency = 1, SmallChange = 1,
                 LargeChange = range.Parameter == TuningParameter.AcousticThreshold ? 1 : 10
             };
@@ -234,9 +122,24 @@ public sealed partial class MainWindow
             var row = new Grid { ColumnSpacing = 12 };
             row.ColumnDefinitions.Add(new());
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var name = new TextBlock { Text = $"{title}  /  {unit}" };
-            var actual = new TextBlock { Text = $"当前   {editor.Value:0.###}", Opacity = .7, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
-            var header = new Grid { Children = { name, actual } };
+            var name = new TextBlock { Text = $"{title}  /  {unit}", TextWrapping = TextWrapping.Wrap };
+            var actual = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            void UpdateLabel()
+            {
+                var value = range.Current/(double)scale;
+                bool changed = !double.IsFinite(editor.Value) || editor.Value != value;
+                actual.Text = !double.IsFinite(editor.Value) ? $"当前  {value:0.###} → —" :
+                    changed ? $"当前  {value:0.###} → {editor.Value:0.###}" : $"当前  {value:0.###}";
+                actual.Opacity = changed ? 1 : .7;
+                if (changed) actual.Foreground = Accent;
+                else actual.ClearValue(TextBlock.ForegroundProperty);
+            }
+            UpdateLabel();
+            editor.ValueChanged += (_, _) => UpdateLabel();
+            Grid.SetColumn(actual, 1);
+            var header = new Grid { ColumnSpacing = 8, Children = { name, actual } };
+            header.ColumnDefinitions.Add(new());
+            header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             row.Children.Add(slider);
             Grid.SetColumn(editor, 1);
             row.Children.Add(editor);
@@ -254,6 +157,9 @@ public sealed partial class MainWindow
         PendingTuning.Text = !valid ? "请输入有效数值" : changes > 0 ? $"{changes} 项待应用" : "";
         ApplyTuningButton.IsEnabled = changes > 0;
         CancelTuningButton.IsEnabled = !valid || changes > 0;
+        InitialTuningButton.IsEnabled = currentTuning.All(range => initialValues[range.Parameter] >= range.Minimum &&
+            initialValues[range.Parameter] <= range.Maximum) && currentTuning.Any(range =>
+            !double.IsFinite(tuningInputs[range.Parameter].Value) || ProposedValue(range) != initialValues[range.Parameter]);
     }
 
     private void InitialTuning(object sender, RoutedEventArgs args)
@@ -262,11 +168,16 @@ public sealed partial class MainWindow
             tuningInputs[range.Parameter].Value = initialValues[range.Parameter] / (double)TuningLabel(range.Parameter).Scale;
     }
 
-    private void CancelTuning(object sender, RoutedEventArgs args) => ShowTuning(currentTuning);
+    private void CancelTuning(object sender, RoutedEventArgs args)
+    {
+        foreach (var range in currentTuning)
+            tuningInputs[range.Parameter].Value = range.Current / (double)TuningLabel(range.Parameter).Scale;
+    }
 
     private async void ApplyTuning(object sender, RoutedEventArgs args) => await Work(async () =>
     {
-        if (session is not { } current) return;
+        if (session is not { } current || !ApplyTuningButton.IsEnabled || !HasTuningDraft ||
+            tuningInputs.Values.Any(input => !double.IsFinite(input.Value))) return;
         var changes = currentTuning.Select(range => (Before: range, Target: ProposedValue(range)))
             .Where(change => change.Target != change.Before.Current).ToArray();
         if (changes.Length == 0) return;
@@ -275,16 +186,29 @@ public sealed partial class MainWindow
             var (title, unit, scale) = TuningLabel(change.Before.Parameter);
             return $"{title}    {change.Before.Current / (double)scale} → {change.Target / (double)scale} {unit}";
         });
-        if (!await Confirm("应用性能调整？", string.Join('\n', details), "应用")) return;
+        if (!await Confirm("应用性能调整？", string.Join('\n', details), "应用") || closed || session != current) return;
         writingRecords = true;
         try
         {
+            Status.Text = "";
+            Exception? failure = null;
             try { await Task.Run(() => current.Tune(changes)); }
-            finally
+            catch (Exception ex) { failure = ex; }
+            try
             {
-                ShowTuning(await Task.Run(current.Tuning));
-                UpdateProfileState();
+                var observed = await Task.Run(current.Tuning);
+                if (closed || session != current) return;
+                ShowTuning(observed, preserveDrafts: true);
             }
+            catch (Exception readError)
+            {
+                var prefix = failure == null ? "" : $"{failure.Message} · ";
+                PendingTuning.Text = "回读未确认";
+                throw new IOException($"{prefix}性能参数回读未确认，已保留编辑值 · {readError.Message}");
+            }
+            UpdateProfileState();
+            if (failure != null) throw new IOException(failure.Message);
+            if (HasTuningDraft) throw new IOException("部分调整与回读不符，未生效的修改已保留。");
             Status.Text = $"已应用 {changes.Length} 项性能调整";
         }
         finally { writingRecords = false; }
