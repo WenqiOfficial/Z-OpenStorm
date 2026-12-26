@@ -8,9 +8,13 @@ namespace ZOpenStorm.App.Scene;
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct Vertex(Vector3 Position, Vector3 Normal, Vector3 Color, Vector4 Part, Vector2 Surface);
 
+// The first four indices select components of Shot.Layers and the vertex shader's layers.
+internal enum Layer { Shroud, Cooler, Board, Backplate, Fixed }
+
 internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
 {
     public const string Universal = "universal";
+    public CardBounds Bounds { get; } = new(Vertices.AsSpan(0, Count));
     public bool Supports(string board) => Board == Universal || Board == board;
 
     public static string BoardKey(DeviceIdentity id) =>
@@ -148,28 +152,27 @@ internal sealed record CardModel(string Board, Vertex[] Vertices, int Count)
 
     private static Vector4 Part(string name, Vector3 origin)
     {
-        const float rear = -.064f, board = -.031f, cover = .064f;
         var tokens = name.Split('.');
-        var (spread, role) = tokens[0] switch
+        var (layer, role) = tokens[0] switch
         {
-            "backplate" => (rear, 0),
-            "rear" => (rear, 8),
-            "pcb" => (board, 0),
-            "die" => (board, 5),
-            "cooler" => (.024f, 6),
-            "shroud" => (cover, 0),
-            "bezel" => (cover, 7),
-            "side" or "logo" => (cover, 3),
-            "ring" => (origin.Z < 0 ? rear : cover, 4),
-            "rotor" => (origin.Z < 0 ? rear : cover, tokens.ElementAtOrDefault(1) switch
+            "backplate" => (Layer.Backplate, 0),
+            "rear" => (Layer.Backplate, 8),
+            "pcb" => (Layer.Board, 0),
+            "die" => (Layer.Board, 5),
+            "cooler" => (Layer.Cooler, 6),
+            "shroud" => (Layer.Shroud, 0),
+            "bezel" => (Layer.Shroud, 7),
+            "side" or "logo" => (Layer.Shroud, 3),
+            "ring" => (origin.Z < 0 ? Layer.Backplate : Layer.Shroud, 4),
+            "rotor" => (origin.Z < 0 ? Layer.Backplate : Layer.Shroud, tokens.ElementAtOrDefault(1) switch
             {
                 "2" => 2,
                 "3" => 9,
                 _ => 1
             }),
-            _ => (0f, 0)
+            _ => (Layer.Fixed, 0)
         };
-        return new(origin.X, origin.Y, spread, role);
+        return new(origin.X, origin.Y, (int)layer, role);
     }
 
     private static InvalidDataException Invalid() => new("模型格式或几何数据无效。");

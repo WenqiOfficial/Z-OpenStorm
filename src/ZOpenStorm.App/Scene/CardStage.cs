@@ -10,8 +10,6 @@ using ZOpenStorm.Hardware.Windows;
 
 namespace ZOpenStorm.App.Scene;
 
-internal enum View { Home, Side, Rings, Rear, Performance, Profiles, Settings }
-
 internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : IDisposable
 {
     [DllImport("StormScene", ExactSpelling = true)]
@@ -23,17 +21,73 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
     [DllImport("StormScene", ExactSpelling = true)]
     private static extern void ReleaseScene(nint scene);
 
+    // Exactly ten float4s in the order of card.hlsl. The native constant buffer stays 160 bytes.
     [StructLayout(LayoutKind.Sequential)]
     private struct Frame
     {
-        public Vector4 Pose, Viewport, Accent, Side, Ring, Telemetry, Output, Effects, Rear, Extra;
+        public Vector4 Pose, Viewport, Accent, Side, Ring, Rear, Telemetry, Phases, Rotors, Layers;
     }
+
+    private readonly record struct Lamp(Vector4 Color, byte Speed)
+    {
+        private int Mode => (int)Color.W & 15;
+        public bool Audio => Mode is 5 or 11;
+        public bool Timed => ((int)Color.W & 16) != 0 || Mode != 0 && !Audio;
+        public bool VisibleAt(float level) => Timed && (!Audio || level > 0);
+
+        // Random and firmware palette colours change just once per turn.
+        public bool Changed(float previous, float current) =>
+            Mode is not (0 or 5 or 6 or 11) || (int)previous != (int)current;
+
+        public static Lamp From(ZoneStyle? style)
+        {
+            if (style == null || style.Brightness == 0) return default;
+            // Low 4 bits are the effect. Palette and direction remain independent.
+            int flags = style.Mode | (style.IsFullColor ? 16 : 0) | style.Direction << 5;
+            int rgb = style.IsFullColor ? 0xffffff :
+                int.Parse(style.Color.AsSpan(1), System.Globalization.NumberStyles.HexNumber);
+            if (rgb == 0) return default;
+            var color = new Vector3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) * (style.Brightness / 25500f);
+            return new(new(color, flags), style.Speed);
+        }
+    }
+
+    private struct Animation
+    {
+        private LampClock side, rings, rear;
+        private Vector3 velocity;
+        public Vector3 Angles;
+        public readonly Vector3 Phases => new(side.Phase, rings.Phase, rear.Phase);
+
+        public void Advance(double seconds, Lamp strip, Lamp fans, Lamp back, Vector3 speeds)
+        {
+            if (strip.Timed) side.Advance(seconds, strip.Speed);
+            if (fans.Timed) rings.Advance(seconds, fans.Speed);
+            if (back.Timed) rear.Advance(seconds, back.Speed);
+
+            // Integrate the visual response between RPM samples. Missing or stopped
+            // channels must stop immediately, without inventing a telemetry reading.
+            float dt = (float)seconds;
+            const float response = MotionTiming.Feedback / 3000f;
+            float decay = MathF.Exp(-dt / response);
+            var delta = velocity - speeds;
+            if (speeds.X == 0) delta.X = 0;
+            if (speeds.Y == 0) delta.Y = 0;
+            if (speeds.Z == 0) delta.Z = 0;
+            velocity = speeds + decay * delta;
+            Angles -= dt * speeds + response * (1 - decay) * delta;
+            Angles = new(Angles.X % MathF.Tau, Angles.Y % MathF.Tau, Angles.Z % MathF.Tau);
+        }
+    }
+
     private nint handle;
+    private CardBounds? bounds;
     private Frame frame;
-    private Vector4 startPose, targetPose;
-    private float startSplit, targetSplit, phase, load;
-    private Vector3 rotorSpeeds;
-    private long lastFrame, transition;
+    private SceneMove move;
+    private Animation animation;
+    private Lamp side, rings, rear;
+    private Vector3 rotorSpeeds, sensors, accent;
+    private long lastTick, nextFrame, transition;
     private bool playing, motion, suspended, dirty;
     private View? view;
     private FollowService? follower;
@@ -46,6 +100,7 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         size = Size();
         Marshal.ThrowExceptionForHR(CreateScene(((IWinRTObject)panel).NativeObject.ThisPtr, model.Vertices,
             model.Count, size.Width, size.Height, size.Scale, out handle));
+        bounds = model.Bounds;
         Invalidate();
     }
 
@@ -57,106 +112,140 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
 
     public void Suspend(bool hidden)
     {
+        if (suspended == hidden) return;
         suspended = hidden;
-        if (hidden) Stop();
+        if (hidden)
+        {
+            transition = 0;
+            Stop();
+        }
         else Invalidate();
     }
 
+    private Shot Current(long now) => transition == 0 ? Shot.Rest(view ?? View.Home) :
+        move.At((float)Stopwatch.GetElapsedTime(transition, now).TotalMilliseconds);
+
     public void SetView(View next, bool animate, bool red)
     {
-        motion = animate;
-        frame.Accent = red ? new(1,.12f,.18f,1) : new(.14f,.76f,1,1);
-        if (next != view)
+        Vector3 tint = red ? new(1,.12f,.18f) : new(.14f,.76f,1);
+        if (view == next && motion == animate && accent == tint) return;
+        if (!animate || suspended || !view.HasValue) transition = 0;
+        else if (view != next)
         {
-            startPose = cameraPose;
-            startSplit = frame.Viewport.Y;
-            transition = Stopwatch.GetTimestamp();
-            targetSplit = next == View.Performance ? 1 : 0;
-            targetPose = next switch
-            {
-                View.Side => new(1.18f, .14f, -.08f, 12.1f),
-                View.Rings => new(.13f, -.15f, -.04f, 11.9f),
-                View.Rear or View.Settings => new(2.72f, -.28f, -.085f, 11.2f),
-                View.Performance => new(.42f, 1.10f, -.06f, 8.45f),
-                View.Profiles => new(.72f, -.46f, -.14f, 10.1f),
-                _ => new(.46f, .44f, .095f, 11.25f)
-            };
-            if (view == null) transition = 0;
-            view = next;
+            long now = Stopwatch.GetTimestamp();
+            move = new(Current(now), view.Value, next);
+            transition = now;
         }
+        motion = animate;
+        accent = tint;
+        view = next;
         Invalidate();
     }
 
-    public void SetLights(ZoneStyle? side, ZoneStyle? rings, ZoneStyle? rear, FollowService? follow, byte level)
+    public void SetLights(ZoneStyle? strip, ZoneStyle? fans, ZoneStyle? back, FollowService? follow, byte level)
     {
-        static Vector4 Color(ZoneStyle? style)
-        {
-            if (style == null || style.Brightness == 0) return default;
-            // Bit 4 selects the N515C palette independently of the low four effect bits.
-            if (style.IsFullColor) return new(new Vector3(style.Brightness / 100f), style.Mode | 0x10);
-            var rgb = Convert.FromHexString(style.Color[1..]);
-            return new(new Vector3(rgb[0], rgb[1], rgb[2]) * (style.Brightness / 25500f), style.Mode);
-        }
-        frame.Side = Color(side);
-        frame.Ring = Color(rings);
-        frame.Rear = Color(rear);
-        frame.Effects = new(side?.Speed ?? 0, side?.Direction ?? 0, rings?.Speed ?? 0, rings?.Direction ?? 0);
-        frame.Extra.X = rear?.Speed ?? 0;
-        frame.Extra.Y = rear?.Direction ?? 0;
+        var a = Lamp.From(strip);
+        var b = Lamp.From(fans);
+        var c = Lamp.From(back);
+        if (a == side && b == rings && c == rear && follower == follow && audioLevel == level &&
+            (!(a.Audio || b.Audio || c.Audio) || frame.Telemetry.X == Level)) return;
+        // Account for the fraction of the frame at the old speed before accepting a new one.
+        Tick(Stopwatch.GetTimestamp());
+        (side, rings, rear) = (a, b, c);
         follower = follow;
         audioLevel = level;
         Invalidate();
     }
+
+    private float Level => Math.Clamp((follower?.Level ?? audioLevel) / 100f, 0, 1);
 
     public void Sample(Telemetry reading)
     {
         // NVAPI returns sorted channels, with IDs that can start at 0 or 1.
         var fans = reading.Fans;
         float Speed(int index) => Math.Min(fans[index].Rpm, 5000) * .002f;
-        rotorSpeeds = fans.Count switch
+        Vector3 speeds = fans.Count switch
         {
             0 => Vector3.Zero,
             1 => new Vector3(Speed(0)),
             2 => new(Speed(0), Speed(1), Speed(0)),
             _ => new(Speed(0), Speed(1), Speed(2))
         };
-        load = Math.Clamp((reading.Performance?.CoreMhz ?? 0)/2100f, 0, 1);
-        frame.Telemetry.Z = Math.Clamp(((reading.Celsius ?? 0)-45)/45f, 0, 1);
-        frame.Telemetry.W = Math.Clamp((float)(reading.Performance?.PowerWatts ?? 0)/300f, 0, 1);
-        Invalidate();
+        Vector3 values = new(Math.Clamp((reading.Performance?.CoreMhz ?? 0)/2100f, 0, 1),
+            Math.Clamp(((reading.Celsius ?? 0)-45)/45f, 0, 1),
+            Math.Clamp((float)(reading.Performance?.PowerWatts ?? 0)/300f, 0, 1));
+        if (speeds == rotorSpeeds && values == sensors) return;
+        bool redraw = motion || values != sensors;
+        Tick(Stopwatch.GetTimestamp());
+        rotorSpeeds = speeds;
+        sensors = values;
+        if (redraw) Invalidate();
     }
 
     public void Invalidate()
     {
         dirty = true;
         if (handle == 0 || suspended || playing) return;
-        lastFrame = Stopwatch.GetTimestamp();
+        lastTick = Stopwatch.GetTimestamp();
         playing = true;
         CompositionTarget.Rendering += Render;
     }
 
+    private void Tick(long now)
+    {
+        if (!motion || !playing) return;
+        double seconds = Math.Min(Stopwatch.GetElapsedTime(lastTick, now).TotalSeconds, .075);
+        lastTick = now;
+        animation.Advance(seconds, side, rings, rear, rotorSpeeds);
+    }
+
     private void Render(object? sender, object args)
     {
+        if (!playing || bounds == null) return;
         long now = Stopwatch.GetTimestamp();
-        float dt = (float)Stopwatch.GetElapsedTime(lastFrame, now).TotalSeconds;
-        float elapsed = transition == 0 ? 1 : (float)Stopwatch.GetElapsedTime(transition, now).TotalSeconds;
-        bool moving = motion && elapsed < .58f;
-        bool rearView = view is View.Rear or View.Settings;
-        bool live = motion && (frame.Side.W > 0 || (rearView ? frame.Rear.W > 0 :
-            rotorSpeeds != Vector3.Zero || frame.Ring.W > 0));
-        if (!dirty && dt < (moving ? .014f : .031f)) return;
-        dt = Math.Min(dt, .075f);
-        lastFrame = now;
+        if (!dirty && now < nextFrame) return;
+        var shot = Current(now);
+        bool moving = transition != 0 && shot != move.End;
+        // Keep the deadline on a steady 60/30 Hz grid, including on high-refresh displays.
+        long interval = Stopwatch.Frequency / (moving ? 60 : 30);
+        nextFrame = dirty || now - nextFrame >= interval ? now + interval * 3 / 4 : nextFrame + interval;
+
+        bool back = view == View.Rear;
+        int rotors = back ? bounds.RearRotors : bounds.FrontRotors;
+        int spinning = (rotorSpeeds.X > 0 ? 1 : 0) | (rotorSpeeds.Y > 0 ? 2 : 0) | (rotorSpeeds.Z > 0 ? 4 : 0);
+        bool ringVisible = back ? bounds.RearRings : bounds.FrontRings;
+        float level = Level;
+        bool spin = motion && (rotors & spinning) != 0;
+        bool sideLive = motion && bounds.Side && side.VisibleAt(level);
+        bool ringsLive = motion && ringVisible && rings.VisibleAt(level);
+        bool rearLive = motion && back && bounds.Rear && rear.VisibleAt(level);
+        bool listen = motion && follower?.Level != null && (bounds.Side && side.Audio ||
+            ringVisible && rings.Audio || back && bounds.Rear && rear.Audio);
+        bool live = spin || sideLive || ringsLive || rearLive || listen;
+        Tick(now);
+        if (!dirty && transition == 0 && !spin && live && frame.Telemetry.X == level)
+        {
+            var phases = animation.Phases;
+            if ((!sideLive || !side.Changed(frame.Phases.X, phases.X)) &&
+                (!ringsLive || !rings.Changed(frame.Phases.Y, phases.Y)) &&
+                (!rearLive || !rear.Changed(frame.Phases.Z, phases.Z))) return;
+        }
         try
         {
-            var dimensions = Size();
-            if (dimensions != size)
+            if (dirty)
             {
-                size = dimensions;
-                Marshal.ThrowExceptionForHR(ResizeScene(handle, size.Width, size.Height, size.Scale));
+                if (panel.ActualWidth <= 0 || panel.ActualHeight <= 0) { Stop(); return; }
+                var dimensions = Size();
+                if (dimensions != size)
+                {
+                    size = dimensions;
+                    Marshal.ThrowExceptionForHR(ResizeScene(handle, size.Width, size.Height, size.Scale));
+                }
             }
-
-            PrepareFrame(moving ? elapsed/.58f : 1, live ? dt : 0);
+            if (dirty || transition != 0)
+                Project(ref frame, bounds, shot, (float)size.Width / size.Height, panel.ActualWidth >= 780);
+            if (!moving) transition = 0;
+            Illuminate(ref frame, animation, motion, level);
             int result = DrawScene(handle, in frame);
             Marshal.ThrowExceptionForHR(result);
             dirty = result != 0;
@@ -169,25 +258,22 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         }
     }
 
-    private Vector4 cameraPose;
-
-    private void PrepareFrame(float progress, float dt)
+    private void Project(ref Frame values, CardBounds geometry, Shot shot, float aspect, bool wide)
     {
-        float ease = progress * progress * (3 - 2 * progress);
-        frame.Pose = cameraPose = Vector4.Lerp(startPose, targetPose, ease);
-        float aspect = (float)size.Width / size.Height;
-        frame.Viewport = new(aspect, float.Lerp(startSplit, targetSplit, ease), panel.ActualWidth < 780 ? 0 : .36f, load);
-        if (dt > 0)
-        {
-            phase = (phase + dt) % 3600;
-            frame.Telemetry.X = (frame.Telemetry.X - dt*rotorSpeeds.X) % MathF.Tau;
-            frame.Telemetry.Y = (frame.Telemetry.Y - dt*rotorSpeeds.Y) % MathF.Tau;
-            frame.Extra.Z = (frame.Extra.Z - dt*rotorSpeeds.Z) % MathF.Tau;
-        }
-        if (motion && view == View.Home) frame.Pose.Y += .033f*MathF.Sin(phase*.49f);
-        frame.Pose.W *= Math.Min(1, aspect * (frame.Viewport.Z == 0 ? .51f : .30f));
-        float level = Math.Clamp((follower?.Level ?? audioLevel) / 100f, 0, 1);
-        frame.Output = new(level, motion ? 1 : 0, phase, view == View.Settings ? .72f : 1);
+        values.Pose = shot.Pose;
+        values.Layers = shot.Layers;
+        values.Viewport = geometry.Frame(ref values.Pose, values.Layers, aspect, wide);
+        values.Accent = new(accent, Math.Clamp(shot.Playhead / MotionTiming.Disassembly, 0, 1));
+    }
+
+    private void Illuminate(ref Frame values, Animation clocks, bool animate, float level)
+    {
+        values.Side = side.Color;
+        values.Ring = rings.Color;
+        values.Rear = rear.Color;
+        values.Telemetry = new(level, sensors.X, sensors.Y, sensors.Z);
+        values.Phases = new(clocks.Phases, animate ? 1 : 0);
+        values.Rotors = new(clocks.Angles, 0);
     }
 
 #if STORM_PREVIEW
@@ -195,14 +281,29 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
     private static extern int CaptureScene([In] Vertex[] vertices, int count, in Frame values,
         int width, int height, [Out] byte[] pixels, int bytes);
 
-    public ImageSource Capture(CardModel model)
+    public ImageSource Capture(CardModel model) =>
+        Capture(model, Shot.Rest(view ?? View.Home), animation, motion);
+
+    // Independent of wall time, UI motion preferences and previous captures.
+    public ImageSource CaptureTransition(CardModel model, View from, View to, int elapsedMs)
     {
-        size = ((int)panel.ActualWidth, (int)panel.ActualHeight, 1);
-        PrepareFrame(1, 0);
-        var pixels = new byte[checked(size.Width * size.Height * 4)];
-        Marshal.ThrowExceptionForHR(CaptureScene(model.Vertices, model.Count, in frame,
-            size.Width, size.Height, pixels, pixels.Length));
-        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(size.Width, size.Height);
+        ArgumentOutOfRangeException.ThrowIfNegative(elapsedMs);
+        var shot = new SceneMove(Shot.Rest(from), from, to).At(elapsedMs);
+        var clocks = new Animation();
+        clocks.Advance(elapsedMs / 1000d, side, rings, rear, rotorSpeeds);
+        return Capture(model, shot, clocks, true);
+    }
+
+    private ImageSource Capture(CardModel model, Shot shot, Animation clocks, bool animate)
+    {
+        int width = Math.Max(1, (int)panel.ActualWidth), height = Math.Max(1, (int)panel.ActualHeight);
+        Frame capture = default;
+        Project(ref capture, model.Bounds, shot, (float)width / height, panel.ActualWidth >= 780);
+        Illuminate(ref capture, clocks, animate, Level);
+        var pixels = new byte[checked(width * height * 4)];
+        Marshal.ThrowExceptionForHR(CaptureScene(model.Vertices, model.Count, in capture,
+            width, height, pixels, pixels.Length));
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(width, height);
         using var stream = bitmap.PixelBuffer.AsStream();
         stream.Write(pixels);
         bitmap.Invalidate();
@@ -221,5 +322,9 @@ internal sealed class CardStage(SwapChainPanel panel, Action<string> failed) : I
         Stop();
         if (handle != 0) ReleaseScene(handle);
         handle = 0;
+        transition = 0;
+        bounds = null;
+        follower = null;
+        view = null;
     }
 }

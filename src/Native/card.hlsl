@@ -1,15 +1,15 @@
 cbuffer Scene : register(b0)
 {
     float4 pose;        // pitch, yaw, roll, scale
-    float4 viewport;    // aspect, separation, centre X, clock load
-    float4 accent;
-    float4 sideLight;
+    float4 viewport;    // aspect, Y/X projection offsets, studio centre X
+    float4 accent;      // theme RGB, disassembly timeline
+    float4 sideLight;   // RGB, flags (mode 0..3, palette 4, direction 5..7)
     float4 ring;
-    float4 telemetry;   // rotor phases, temperature, power
-    float4 outputState; // audio envelope, motion, time, exposure
-    float4 effects;     // side speed & direction, ring speed & direction
     float4 rearLight;
-    float4 extra;       // rear speed & direction, third rotor phase
+    float4 telemetry;   // audio envelope, core clock, temperature, power
+    float4 phases;      // side, rings, rear (turns), motion enabled
+    float4 rotors;      // three angles in radians
+    float4 layers;      // shroud, cooler, PCB, backplate displacement in metres
 };
 
 struct Vertex
@@ -17,7 +17,7 @@ struct Vertex
     float3 position : POSITION;
     float3 normal : NORMAL;
     float3 color : COLOR;
-    float4 part : TEXCOORD;  // pivot XY or span, explosion displacement, functional group
+    float4 part : TEXCOORD;  // pivot XY or span, layer index, functional group
     float2 surface : TEXCOORD1;
 };
 
@@ -63,30 +63,32 @@ Pixel model(Vertex v)
     float3 pos = v.position;
     if (p.group == 1 || p.group == 2 || p.group == 9)
     {
-        float angle = p.group == 1 ? telemetry.x : p.group == 2 ? telemetry.y : extra.z;
+        float angle = p.group == 1 ? rotors.x : p.group == 2 ? rotors.y : rotors.z;
         pos.xy = rotate(pos.xy - v.part.xy, angle) + v.part.xy;
         v.normal.xy = rotate(v.normal.xy, angle);
     }
     p.local = pos;
     if (p.group == 3 || p.group == 7 || p.group == 8) p.uv.x = (pos.x - v.part.x) * v.part.y;
     if (p.group == 4) p.uv = pos.xy - v.part.xy;
-    pos.z += v.part.z * viewport.y;
+    uint layer = (uint)v.part.z;
+    float shift = layer < 4 ? layers[layer & 3u] : 0;
+    pos.z += shift;
     pos = camera(pos);
-    pos.x += v.part.z * viewport.y * .96;
+    pos.x += shift * .96;
     p.normal = camera(v.normal);
     p.color = v.color;
     p.surface = v.surface;
     float w = 1 - pos.z * .78;
-    p.position = float4(pos.x * pose.w / viewport.x + viewport.z*w, pos.y * pose.w, .43-pos.z, w);
+    p.position = float4(pos.x * pose.w / viewport.x + viewport.z*w, pos.y * pose.w + viewport.y*w, .5-.7*pos.z, w);
     return p;
 }
 
 float3 studio(float2 uv)
 {
-    float2 v = float2((uv.x - viewport.z)*viewport.x, uv.y);
+    float2 v = float2((uv.x - viewport.w)*viewport.x, uv.y);
     float3 color = float3(.044,.057,.076);
     float falloff = exp(-dot(v*v,float2(.24,1.65)));
-    color += accent.rgb * (.115 + .085*viewport.w + .04*telemetry.w) * falloff;
+    color += accent.rgb * (.115 + .085*telemetry.y + .04*telemetry.w) * falloff;
     float2 grid = float2(v.x - .42*v.y, v.y)*6;
     float2 lines = abs(frac(grid)-.5) / max(fwidth(grid), .001);
     color += smoothstep(0, .9, uv.x+.85)*(.006 * (1-saturate(min(lines.x,lines.y))) +
@@ -104,49 +106,54 @@ static const float3 fullColor[7] = {
     float3(0,255,255), float3(0,0,255), float3(255,255,0)
 };
 
-float3 emit(float4 lamp, float u, float2 settings)
+float3 emit(float4 lamp, float u, float t)
 {
-    float t = outputState.z * (.15 + settings.x*.012);
-    if (lamp.a >= 16)
+    uint flags = (uint)lamp.a;
+    uint mode = flags & 15u;
+    uint d = flags >> 5u;
+    bool audio = mode == 5 || mode == 11;
+    bool automatic = mode >= 6 && mode <= 8;
+    bool animate = phases.w > 0;
+    if (all(lamp.rgb == 0) || (audio && telemetry.x == 0)) return float3(.12,.145,.17);
+    if ((flags & 16u) != 0 && !automatic)
     {
-        lamp.a -= 16;
-        uint step = outputState.y == 0 ? min(6u, (uint)(saturate(u)*7)) : (uint)t % 7;
-        lamp.rgb *= fullColor[step] / 255.0;
+        uint index = animate ? (uint)t % 7u : min(6u, (uint)(saturate(u)*7));
+        lamp.rgb *= fullColor[index] / 255.0;
     }
-    bool audio = lamp.a == 5 || lamp.a == 11;
-    if (all(lamp.rgb == 0) || (audio && outputState.x == 0)) return float3(.12,.145,.17);
-    if ((!audio && outputState.y == 0) || lamp.a == 0) return .04 + lamp.rgb*1.35;
-    float d = settings.y;
+    // Static colour for intensity effects, but preserve the actual audio level
+    // and the hue-generating modes (including a stationary rainbow).
+    if ((!animate && !audio && !automatic) || mode == 0) return .04 + lamp.rgb*1.35;
     if (d == 1 || (d == 2 && frac(t*.5) > .5)) u = 1-u;
     if (d == 3) u = abs(2*u-1);
     if (d == 4) u = 1-abs(2*u-1);
-    float trail = frac(t-u);
+    float angle = 6.2831853 * frac(t);
+    float trail = frac(frac(t)-u);
     float gain = 1;
-    if (lamp.a == 1) gain = .54 - .46*cos(6.283*t);
-    if (lamp.a == 2) gain = .5 + .5*cos(6.283*trail);
-    if (lamp.a == 3) gain = smoothstep(.48,.56,frac(t));
-    if (lamp.a == 4) lamp.rgb = lerp(lamp.rgb, lamp.bgr, .5+.5*sin(t*6.283));
-    if (lamp.a == 5) gain = outputState.x*outputState.x;
-    if (lamp.a >= 6 && lamp.a <= 8)
+    if (mode == 1) gain = .54 - .46*cos(angle);
+    if (mode == 2) gain = .5 + .5*cos(6.2831853*trail);
+    if (mode == 3) gain = smoothstep(.48,.56,frac(t));
+    if (mode == 4) lamp.rgb = lerp(lamp.rgb, lamp.bgr, .5+.5*sin(angle));
+    if (mode == 5) gain = telemetry.x*telemetry.x;
+    if (automatic)
     {
-        float hue = lamp.a == 6 ? floor(t)*.618 : lamp.a == 7 ? t*.35 : trail;
-        lamp.rgb = max(lamp.r,max(lamp.g,lamp.b)) * (.5+.5*cos(6.283*(hue+float3(0,.67,.33))));
+        float hue = mode == 6 ? floor(t)*.618 : mode == 7 ? t*.35 : trail;
+        lamp.rgb = max(lamp.r,max(lamp.g,lamp.b)) * (.5+.5*cos(6.2831853*(frac(hue)+float3(0,.67,.33))));
     }
-    if (lamp.a == 9) gain = smoothstep(.43,.55,frac(trail*5));
-    if (lamp.a == 10) gain = exp(-5*trail);
-    if (lamp.a == 11) gain = smoothstep(u,u+.04,outputState.x);
-    if (lamp.a == 12) gain = 1-smoothstep(.08,.32,abs(u-.5-.5*sin(t*6.283)));
+    if (mode == 9) gain = smoothstep(.43,.55,frac(trail*5));
+    if (mode == 10) gain = exp(-5*trail);
+    if (mode == 11) gain = smoothstep(u,u+.04,telemetry.x);
+    if (mode == 12) gain = 1-smoothstep(.08,.32,abs(u-.5-.5*sin(angle)));
     return .04 + lamp.rgb * gain * 1.4;
 }
 
 float4 shade(Pixel p) : SV_TARGET
 {
     if (p.group < 0) return float4(studio(p.uv), 1);
-    if (p.group == 3) return float4(emit(sideLight,saturate(p.uv.x),effects.xy),1);
-    if (p.group == 8) return float4(emit(rearLight,saturate(p.uv.x),extra.xy),1);
+    if (p.group == 3) return float4(emit(sideLight,saturate(p.uv.x),phases.x),1);
+    if (p.group == 8) return float4(emit(rearLight,saturate(p.uv.x),phases.z),1);
     if (p.group == 4) {
-        float u = atan2(p.uv.y, p.uv.x)/6.283+.5;
-        return float4(emit(ring,u,effects.zw),1);
+        float u = atan2(p.uv.y, p.uv.x)/6.2831853+.5;
+        return float4(emit(ring,u,phases.y),1);
     }
     float3 n = normalize(p.normal);
     if (n.z < 0) n = -n;
@@ -159,10 +166,14 @@ float4 shade(Pixel p) : SV_TARGET
     float3 base = p.color * (.46 + softbox*.74 + .12*sin(p.local.x*22));
     float3 lit = base + (.54*specular + .31*strip)*lerp(.26, .48+p.color,metal)*(1-.72*roughness);
     lit += (.02 + .28*edge + .115*saturate(-n.y))*accent.rgb;
-    float sheen = exp(-abs(p.local.x - .58*p.local.y - .09)*22);
-    lit += (.025 + .15*metal)*sheen*float3(.78,.85,1);
-    if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.035 + viewport.w*.165);
-    if (p.group == 6) lit = lit*.72 + .09*telemetry.w*accent.rgb;
-    if (p.group == 7) lit += emit(sideLight, saturate(p.uv.x), effects.xy) * .095;
-    return float4(lit*outputState.w,1);
+    // Key reflection crosses the metal as the case opens. No idle light loop.
+    float reveal = accent.w * accent.w * (3 - 2 * accent.w);
+    float sheen = exp(-abs(p.local.x - .58*p.local.y - lerp(.09,-.10,reveal))*lerp(40,12,roughness));
+    lit += (.018 + .24*metal*(1-roughness))*sheen*float3(.78,.85,1);
+    float rim = saturate(.62*n.x - .82*n.y) * edge * metal;
+    lit += rim * (.13 + .16*(1-roughness)) * lerp(float3(.75,.84,1),accent.rgb,.45);
+    if (p.group == 5) lit += lerp(accent.rgb, float3(1,.24,.08),telemetry.z) * (.035 + telemetry.y*.165);
+    if (p.group == 6) lit = lit*lerp(.62,.86,reveal) + .09*telemetry.w*accent.rgb;
+    if (p.group == 7) lit += emit(sideLight, saturate(p.uv.x), phases.x) * .095;
+    return float4(lit,1);
 }

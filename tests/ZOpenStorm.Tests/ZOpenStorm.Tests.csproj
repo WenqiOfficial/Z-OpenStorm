@@ -8,5 +8,8 @@
     <PackageReference Include="MSTest.TestAdapter" Version="3.8.3" />
     <PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
     <ProjectReference Include="../../src/ZOpenStorm.Hardware.Windows/ZOpenStorm.Hardware.Windows.csproj" />
+    <!-- Sample the production animation math without a WinUI host or GPU. -->
+    <Compile Include="../../src/ZOpenStorm.App/MotionTiming.cs" Link="Scene/MotionTiming.cs" />
+    <Compile Include="../../src/ZOpenStorm.App/Scene/SceneMotion.cs" Link="Scene/SceneMotion.cs" />
   </ItemGroup>
 </Project>
